@@ -1,0 +1,15 @@
+- [ ] 1. **Accounts** - sign up, log in, and token auth for every request
+- [ ] 2. **Roles and user management** - admins grant or revoke admin and remove members; the last admin is protected
+- [ ] 3. **Book catalog** - add books and view a book's details
+- [ ] 4. **Proposals** - members recommend a book; one live proposal per book
+- [ ] 5. **XP ledger** - automatic points for a proposal, with no double awards
+- [ ] 6. **Voting** - vote or unvote on proposals, with vote counts
+- [ ] 7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly
+- [ ] 8. **Library** - list books by status: proposed, currently reading, already read
+- [ ] 9. **Meetings** - admins create and edit meetings for the current book
+- [ ] 10. **Attendance** - admins confirm or un-confirm who came, with XP awarded and reversed
+- [ ] 11. **Profile** - a member's meetings attended, XP, and level
+- [ ] 12. **Comments** - add, edit, and delete your own comments on a book
+- [ ] 13. **Ratings** - score a book from 1 to 10, with the average shown
+- [ ] 14. **Book files** - admins upload a book's file; members download it through a signed link
+- [ ] 15. **API reference review** - a final pass so every endpoint reads consistently for the future UI

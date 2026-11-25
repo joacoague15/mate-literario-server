@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+bin/
+*.exe
+blueprint/
+.agents/
+.claude/
+.idea/
+.vscode/

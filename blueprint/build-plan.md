@@ -1,4 +1,6 @@
 - [ ] 1. **Accounts** - sign up, log in, and token auth for every request
+  - [x] 1a. **Foundation** - HTTP server, config, Postgres pool, goose migrations from schema.sql, /healthz, Docker Compose
+  - [ ] 1b. **Accounts** - sign up, log in, log out, token checked on every request
 - [ ] 2. **Roles and user management** - admins grant or revoke admin and remove members; the last admin is protected
 - [ ] 3. **Book catalog** - add books and view a book's details
 - [ ] 4. **Proposals** - members recommend a book; one live proposal per book

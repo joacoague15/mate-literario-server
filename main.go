@@ -1,7 +1,50 @@
+// Command mate-literario-server runs the Mate Literario book club API.
 package main
 
-import "fmt"
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/joacoague15/mate-literario-server/internal/config"
+	"github.com/joacoague15/mate-literario-server/internal/database"
+	"github.com/joacoague15/mate-literario-server/internal/server"
+)
 
 func main() {
-	fmt.Println("Hello, World!")
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(logger); err != nil {
+		logger.Error("server exited with error", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	applied, err := database.Migrate(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if len(applied) == 0 {
+		logger.Info("migrations up to date")
+	} else {
+		logger.Info("migrations applied", "versions", applied)
+	}
+
+	return server.New(cfg.Port, logger, pool).Run(ctx)
 }

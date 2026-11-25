@@ -6,18 +6,18 @@
 
 ## Status for this project
 
-The repo is a fresh Go module with a single `main.go`. Decided:
+Decided:
 
 - Go 1.26 toolchain, `gofmt` formatting, `go vet ./...` clean
 - Standard library first; every dependency is a deliberate choice
+- HTTP: standard library `net/http` with `ServeMux` method patterns (no chi)
+- Database: PostgreSQL with `pgx` v5 (pool) and `sqlc` for queries; migrations
+  with goose v3, embedded in the binary and run at startup before listening
+- Layout: `main.go` stays at the repo root (wiring only) with application code
+  in `internal/<domain>/`; there is no `cmd/` directory
 
 Not decided yet. Treat the matching sections below as defaults, not facts:
 
-> TODO: HTTP framework. The HTTP API section assumes standard library `net/http`.
-> TODO: database and migration tooling. The Database section assumes PostgreSQL
-> with `pgx`, `sqlc`, and `golang-migrate`.
-> TODO: package layout. The Project Layout section assumes `cmd/` + `internal/`;
-> today `main.go` sits at the repo root.
 > TODO: linter. `golangci-lint` is not installed and there is no `.golangci.yml`.
 
 Settle each one in `blueprint/project-plan.md`, then run `/overview`.
@@ -50,7 +50,7 @@ Policy that holds regardless of language; the Go sections below are the mechanic
 
 ## Project Layout
 
-- `cmd/<binary>/main.go` - entry point; wiring only (config, dependencies, start)
+- `main.go` at the repo root - entry point; wiring only (config, dependencies, start)
 - `internal/<domain>/` - application code, grouped by domain (`internal/order`),
   not by layer (`internal/models`, `internal/controllers`)
 - No `pkg/` unless the code is meant to be imported by other repos
@@ -192,7 +192,7 @@ API design:
   step; keep them short, with no network calls inside
 - Always close rows and check `rows.Err()`
 - Schema changes only through versioned migration files (default:
-  `golang-migrate`); never edit a migration that has already been applied
+  goose, embedded in the binary); never edit a migration that has already been applied
 - Production deployments run migrations before the app starts
 - Scope every user-owned query by the authenticated user id
 - Database access sits behind a small store interface owned by the package that

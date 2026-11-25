@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash fda7be73a2c9fba7e71bbd6026270857fd0ba721b5b0436bea58b9964e09a7d8 -->
+<!-- blueprint:source-hash 946cb8dc06a678b0a00cd9e0679d889642de84673a4214b07fb53ce284b4984c -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, meetings, attendance, XP, and book file downloads.

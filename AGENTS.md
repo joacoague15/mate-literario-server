@@ -93,6 +93,24 @@ there is no `package.json`.
 - Format: `gofmt -l -w .` (check only: `gofmt -l .`)
 - Dependencies: `go mod tidy`
 
+Local environment (Docker Desktop must be running). First copy `.env.example`
+to `.env`; Docker Compose reads it automatically.
+
+- Full stack (Postgres + API): `docker compose up --build`; stop with
+  `docker compose down` (add `-v` to wipe the database volume)
+- Database only: `docker compose up -d db`
+- Run the API on the host against that database. The app reads env vars, not
+  `.env`, so set them in the shell first. PowerShell:
+  `$env:DATABASE_URL = "postgres://mate:mate@localhost:5432/mate_literario?sslmode=disable"; go run .`
+- psql into the database: `docker compose exec db psql -U mate -d mate_literario`
+
+Migrations are embedded in the binary (`internal/database/migrations/`) and run
+automatically at startup, before the server listens. Add a schema change as a
+new numbered goose file; never edit an applied migration.
+
+Dev server: port `8080` (override with `PORT`). Health checks:
+`GET /healthz` (process up) and `GET /readyz` (database reachable).
+
 Tests: Go ships its own test runner, so `go test ./...` works, but the repo has
 no `_test.go` files yet. There is no required test gate until real tests exist.
 Run `/tests` or `$tests` to set up the first unit tests and update this section.
@@ -100,5 +118,3 @@ Run `/tests` or `$tests` to set up the first unit tests and update this section.
 No browser UI exists in this repo, so browser testing does not apply yet. If a
 UI is added later, run `/tests browser` or `$tests browser` to add a harness and
 document its exact command as `Browser tests`.
-
-> TODO: add the dev server port and health check path once the HTTP server exists.

@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
-)
 
-const requestIDHeader = "X-Request-Id"
+	"github.com/joacoague15/mate-literario-server/internal/api"
+)
 
 // statusRecorder remembers the status code a handler wrote.
 type statusRecorder struct {
@@ -57,12 +57,12 @@ func recoverPanic(logger *slog.Logger, next http.Handler) http.Handler {
 				"route", r.Pattern,
 				"path", r.URL.Path,
 				"status", http.StatusInternalServerError,
-				"request_id", w.Header().Get(requestIDHeader),
+				"request_id", w.Header().Get(api.RequestIDHeader),
 				"panic", p,
 				"stack", string(debug.Stack()),
 			)
 			if !rec.wroteHeader {
-				writeError(rec, http.StatusInternalServerError, "internal", "internal server error")
+				api.WriteError(rec, http.StatusInternalServerError, "internal", "internal server error")
 			}
 		}()
 		next.ServeHTTP(rec, r)
@@ -73,7 +73,7 @@ func recoverPanic(logger *slog.Logger, next http.Handler) http.Handler {
 // A client-supplied value is ignored so it cannot forge log correlation.
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(requestIDHeader, newRequestID())
+		w.Header().Set(api.RequestIDHeader, newRequestID())
 		next.ServeHTTP(w, r)
 	})
 }
@@ -98,7 +98,7 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 			"path", r.URL.Path,
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
-			"request_id", w.Header().Get(requestIDHeader),
+			"request_id", w.Header().Get(api.RequestIDHeader),
 		)
 	})
 }

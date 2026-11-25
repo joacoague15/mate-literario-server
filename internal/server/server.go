@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/joacoague15/mate-literario-server/internal/api"
 )
 
 const (
@@ -29,13 +31,17 @@ type Server struct {
 	httpServer *http.Server
 }
 
-// New builds a server that listens on the given port.
-func New(port int, logger *slog.Logger, db Pinger) *Server {
+// New builds a server that listens on the given port. register, when not nil,
+// adds the domain routes; the catch-all 404 is registered after it.
+func New(port int, logger *slog.Logger, db Pinger, register func(*http.ServeMux)) *Server {
 	s := &Server{logger: logger, db: db}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
+	if register != nil {
+		register(mux)
+	}
 	mux.HandleFunc("/", handleNotFound)
 
 	// Outermost first: recovery, request id, request logging, then routes.
@@ -90,20 +96,20 @@ type statusBody struct {
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, statusBody{Status: "ok"})
+	api.WriteJSON(w, http.StatusOK, statusBody{Status: "ok"})
 }
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 	defer cancel()
 	if err := s.db.Ping(ctx); err != nil {
-		s.logger.Warn("readiness check failed", "error", err.Error(), "request_id", w.Header().Get(requestIDHeader))
-		writeError(w, http.StatusServiceUnavailable, "not_ready", "database unavailable")
+		s.logger.Warn("readiness check failed", "error", err.Error(), "request_id", w.Header().Get(api.RequestIDHeader))
+		api.WriteError(w, http.StatusServiceUnavailable, "not_ready", "database unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, statusBody{Status: "ok"})
+	api.WriteJSON(w, http.StatusOK, statusBody{Status: "ok"})
 }
 
 func handleNotFound(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotFound, "not_found", "not found")
+	api.WriteError(w, http.StatusNotFound, "not_found", "not found")
 }

@@ -33,8 +33,8 @@ Policy that holds regardless of language; the Go sections below are the mechanic
   separate work item
 - Tests cover logic that can break: business rules, validation, boundary mapping.
   Not getters, wiring, or the framework itself
-- An empty suite must fail rather than pass silently. This repo has no `_test.go`
-  files yet, so there is no test gate (see `AGENTS.md`)
+- An empty suite must fail rather than pass silently. The test command is
+  `go test ./...` and it is the gate for logic changes (see `AGENTS.md`)
 
 ## Toolchain
 

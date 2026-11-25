@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/joacoague15/mate-literario-server/internal/account"
 	"github.com/joacoague15/mate-literario-server/internal/config"
 	"github.com/joacoague15/mate-literario-server/internal/database"
 	"github.com/joacoague15/mate-literario-server/internal/server"
@@ -46,5 +47,7 @@ func run(logger *slog.Logger) error {
 		logger.Info("migrations applied", "versions", applied)
 	}
 
-	return server.New(cfg.Port, logger, pool).Run(ctx)
+	accounts := account.NewHandler(account.NewService(account.NewStore(pool)), logger)
+
+	return server.New(cfg.Port, logger, pool, accounts.Register).Run(ctx)
 }

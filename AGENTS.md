@@ -108,12 +108,28 @@ Migrations are embedded in the binary (`internal/database/migrations/`) and run
 automatically at startup, before the server listens. Add a schema change as a
 new numbered goose file; never edit an applied migration.
 
+Queries are written in SQL and compiled to Go with sqlc (config: `sqlc.yaml`;
+schema read from the migrations). After changing a `queries.sql` file or adding
+a migration, regenerate and commit the output; never hand-edit generated code:
+
+- PowerShell: `docker run --rm -v "${PWD}:/src" -w /src sqlc/sqlc:1.29.0 generate`
+- Git Bash: `MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/src" -w /src sqlc/sqlc:1.29.0 generate`
+
+API reference: `openapi.yaml` (OpenAPI 3.1). Update it in the same change as
+any handler.
+
 Dev server: port `8080` (override with `PORT`). Health checks:
 `GET /healthz` (process up) and `GET /readyz` (database reachable).
 
-Tests: Go ships its own test runner, so `go test ./...` works, but the repo has
-no `_test.go` files yet. There is no required test gate until real tests exist.
-Run `/tests` or `$tests` to set up the first unit tests and update this section.
+- Test: `go test ./...` (Go's built-in runner; tests live next to the code as
+  `x_test.go`). Run one package with `go test ./internal/config/`, one test with
+  `go test ./internal/config/ -run TestLoad -v`.
+
+Tests are the gate for logic-bearing changes: `/feature` and `/implement` add
+focused unit tests and run `go test ./...` before a step is done. The race
+detector (`go test -race ./...`) needs cgo and a C compiler, which this
+Windows machine does not have (`CGO_ENABLED=0`), so it is not part of the local
+command; a Linux CI runner can add it later.
 
 No browser UI exists in this repo, so browser testing does not apply yet. If a
 UI is added later, run `/tests browser` or `$tests browser` to add a harness and

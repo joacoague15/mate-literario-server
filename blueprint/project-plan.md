@@ -71,6 +71,7 @@ Attendances: who came to which meeting, and which admin confirmed it
 Comments: text a member wrote about a book
 Ratings: a member’s 1 to 10 score for a book
 XP events: every point given or reversed, and why
+Sessions: one row per login; only a hash of the token is stored; deleted on logout
 
 In Supabase Storage
 
@@ -96,7 +97,7 @@ API style: JSON over HTTP, under /v1
 Router: Go’s standard net/http, or chi if you want middleware helpers
 Database access: pgx driver with sqlc, so you write real SQL and get typed Go code
 Migrations: goose, with schema.sql as the first migration
-Auth: email and password, hashed with bcrypt, plus a token checked on every request
+Auth: email and password (bcrypt; any non-empty password up to 72 bytes, no strength rules). Login returns a random session token sent as `Authorization: Bearer <token>`. No expiry: valid until logout. A removed member’s tokens stop working immediately.
 API docs: an OpenAPI file, the readable endpoint reference for the future UI
 Tests: Go’s built-in testing, run against a real Postgres
 Local setup: Docker Compose with Postgres
@@ -128,7 +129,7 @@ No staging: not worth it for a friends’ project
 
 Configuration
 
-Secrets: database URL, Supabase keys, and the token signing key
+Secrets: database URL and Supabase keys
 Location: Render environment variables, never in the repository
 Local: a .env file that git ignores, with a .env.example committed
 

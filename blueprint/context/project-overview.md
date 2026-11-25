@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash 946cb8dc06a678b0a00cd9e0679d889642de84673a4214b07fb53ce284b4984c -->
+<!-- blueprint:source-hash 1d76e9b8cd802f021f2190b0bc142280e91a374110e43758ebfa716d93efb903 -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, meetings, attendance, XP, and book file downloads.
@@ -34,7 +34,9 @@ they work.
 Build order from `blueprint/build-plan.md`. Headline loop: **propose -> vote ->
 admin picks -> meetings -> attendance -> XP**.
 
-1. **Accounts** - sign up, log in, log out; bcrypt passwords; token checked on every request.
+1. **Accounts** - split into:
+   - **1a. Foundation** - HTTP server, config, Postgres pool, goose migrations from `schema.sql`, `/healthz`, Docker Compose.
+   - **1b. Accounts** - sign up, log in, log out; bcrypt passwords; session token checked on every request.
 2. **Roles and user management** - grant or revoke admin, remove (soft-delete) members; the last admin is protected.
 3. **Book catalog** - add books and view a book's details.
 4. **Proposals** - recommend a book with a pitch; one live proposal per book.
@@ -123,6 +125,11 @@ are kept or soft-deleted).
 - Partial unique `(user_id, rule_key, source_type, source_id)` on awards stops double payouts
 - A trigger blocks UPDATE and DELETE. Mistakes are fixed with a reversing row.
 
+### sessions
+
+- One row per login: `id`, `user_id` -> users, `token_hash` (only a hash of the token is stored, unique), `created_at`
+- No expiry; deleted on logout. Tokens of a removed member (`users.deleted_at` set) stop working immediately.
+
 ### Views
 
 - `user_xp` - total XP per active user. The level is derived from it in Go.
@@ -137,7 +144,7 @@ are kept or soft-deleted).
 - **Duplicate proposal:** a unique violation on the live-proposal index is recorded as a vote instead.
 - **Remove member:** set `deleted_at`; their comments, votes, and XP history stay.
 
-Not stored: plain-text passwords, reading progress, books read per member.
+Not stored: plain-text passwords, plain-text session tokens, reading progress, books read per member.
 Calculated: total XP and level, vote counts, average rating.
 
 > Locked: later features depend on the proposal status lifecycle, the XP ledger
@@ -148,10 +155,11 @@ Calculated: total XP and level, vote counts, average rating.
 - **Go** (1.26) - API server
 - **PostgreSQL** - all relational data
 - **Supabase Storage** - book files, private bucket; the server issues signed download URLs
-- **net/http or chi** - router (chi only if its middleware helpers are wanted)
+- **net/http** - router (`ServeMux` method patterns; decided in Feature 1a, the plan lists chi as optional)
 - **pgx + sqlc** - real SQL compiled to typed Go code
-- **goose** - migrations; `schema.sql` is the first one; runs at startup before serving
-- **bcrypt** - password hashing; signed token checked on every request
+- **goose** - migrations embedded in the binary; `schema.sql` is the first one; runs at startup before serving
+- **bcrypt** - password hashing; any non-empty password up to 72 bytes, no strength rules
+- **Session tokens** - random token returned at login, sent as `Authorization: Bearer <token>`; no expiry, valid until logout
 - **OpenAPI** - the endpoint reference for the future UI
 - **Go `testing`** - tests against a real Postgres
 - **Docker Compose** - local API + Postgres; a **Dockerfile** for local/prod parity
@@ -166,7 +174,7 @@ Calculated: total XP and level, vote counts, average rating.
 No UI in this repo. JSON over HTTP.
 
 - `/v1/...` - all API endpoints. Each feature's `/feature` spec names its routes.
-- `/healthz` - health check that Render pings after a deploy
+- `/healthz` - health check that Render pings after a deploy; `/readyz` also checks the database
 - CORS allows only the future UI's origin
 
 ## Deployment
@@ -176,7 +184,7 @@ No UI in this repo. JSON over HTTP.
 - **Startup:** goose migrations run before the server accepts requests
 - **Database:** PostgreSQL on Render (paid) or Supabase. > TODO: decide
 - **Files:** Supabase Storage, private bucket
-- **Env vars (names TBD):** database URL, Supabase keys, token signing key. Set in Render; never in the repo
+- **Env vars:** `DATABASE_URL`, `PORT` (Render sets it), Supabase keys (names TBD). Set in Render; never in the repo
 - **Local:** Docker Compose (API + Postgres); a git-ignored `.env` and a committed `.env.example`
 - **Environments:** local and production only, no staging
 - **Logs:** structured JSON to stdout, read in Render's dashboard
@@ -188,14 +196,10 @@ No UI in this repo. JSON over HTTP.
 
 > Resolve these in the plans, then re-run /overview.
 
-- **Migration tool conflict:** the plan picks goose; `coding-standards.md` still defaults to `golang-migrate`.
-- **Router:** net/http or chi, not yet decided.
 - **Database host:** Render or Supabase.
-- **Token and logout:** what kind of token is "signed"? What does log out do with a stateless token (no session table in the schema)? Do removed users' tokens stop working at once?
 - **XP numbers:** points per rule and the level formula are not defined.
 - **Who adds catalog books (Feature 3):** proposals need a `books` row, so do members create books when proposing, or only admins?
 - **Duplicate proposal -> vote (Feature 4)** depends on voting, which is Feature 6.
-- **Foundation work** (HTTP server, config, DB pool, goose + `schema.sql`, `/healthz`, Docker Compose, Dockerfile, CI) is not a build-plan item; decide whether Feature 1 absorbs it.
 - **First-admin bootstrap** has no build-plan feature (likely Feature 2).
 - **Library edge case:** a re-proposed, already-read book has two proposals, so it appears under two statuses.
 - **CORS origin** for the future UI is unknown.

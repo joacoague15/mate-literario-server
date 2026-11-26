@@ -104,6 +104,16 @@ to `.env`; Docker Compose reads it automatically.
   `$env:DATABASE_URL = "postgres://mate:mate@localhost:5432/mate_literario?sslmode=disable"; go run .`
 - psql into the database: `docker compose exec db psql -U mate -d mate_literario`
 
+First admin: sign-up never makes an admin, and only admins can grant admin.
+After the owner signs up, run this once (locally in the psql above; in
+production in the database host's SQL console), then grant other admins
+through the API:
+
+```sql
+update users set is_admin = true
+where lower(email) = lower('owner@example.com') and deleted_at is null;
+```
+
 Migrations are embedded in the binary (`internal/database/migrations/`) and run
 automatically at startup, before the server listens. Add a schema change as a
 new numbered goose file; never edit an applied migration.

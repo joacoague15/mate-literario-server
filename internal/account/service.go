@@ -33,6 +33,10 @@ var (
 	ErrInvalidCredentials = errors.New("email or password is incorrect")
 	// ErrUnauthenticated means the session token is missing, unknown, or belongs to a removed member.
 	ErrUnauthenticated = errors.New("missing or invalid token")
+	// ErrForbidden means the caller is authenticated but is not an active admin.
+	ErrForbidden = errors.New("admin access required")
+	// ErrLastAdmin means the change would leave the club without an active admin.
+	ErrLastAdmin = errors.New("the last admin cannot be demoted or removed")
 )
 
 // ValidationError reports a request field that breaks an input rule.
@@ -75,6 +79,12 @@ type Store interface {
 	// GetSessionIdentity skips sessions of removed members.
 	GetSessionIdentity(ctx context.Context, tokenHash []byte) (Identity, error)
 	DeleteSession(ctx context.Context, sessionID int64) error
+	// ListActiveUsers returns up to limit active members with an id above afterID, by id.
+	ListActiveUsers(ctx context.Context, afterID int64, limit int32) ([]User, error)
+	// ChangeMember applies op to the active member targetID in one transaction
+	// that locks the active admins, re-checks callerID with checkAdminChange,
+	// and returns the resulting user (ErrNotFound for a missing or removed target).
+	ChangeMember(ctx context.Context, callerID, targetID int64, op memberOp) (User, error)
 }
 
 // Service holds the account rules.

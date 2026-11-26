@@ -101,6 +101,35 @@ func (q *Queries) GetActiveUserByEmail(ctx context.Context, email string) (GetAc
 	return i, err
 }
 
+const getActiveUserForUpdate = `-- name: GetActiveUserForUpdate :one
+select id, email, display_name, is_admin, created_at
+from users
+where id = $1
+  and deleted_at is null
+for update
+`
+
+type GetActiveUserForUpdateRow struct {
+	ID          int64
+	Email       string
+	DisplayName string
+	IsAdmin     bool
+	CreatedAt   time.Time
+}
+
+func (q *Queries) GetActiveUserForUpdate(ctx context.Context, id int64) (GetActiveUserForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getActiveUserForUpdate, id)
+	var i GetActiveUserForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.IsAdmin,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getSessionIdentity = `-- name: GetSessionIdentity :one
 select s.id as session_id, u.id as user_id, u.is_admin
 from sessions s
@@ -120,4 +149,127 @@ func (q *Queries) GetSessionIdentity(ctx context.Context, tokenHash []byte) (Get
 	var i GetSessionIdentityRow
 	err := row.Scan(&i.SessionID, &i.UserID, &i.IsAdmin)
 	return i, err
+}
+
+const listActiveUsers = `-- name: ListActiveUsers :many
+select id, email, display_name, is_admin, created_at
+from users
+where id > $1
+  and deleted_at is null
+order by id
+limit $2
+`
+
+type ListActiveUsersParams struct {
+	AfterID  int64
+	RowLimit int32
+}
+
+type ListActiveUsersRow struct {
+	ID          int64
+	Email       string
+	DisplayName string
+	IsAdmin     bool
+	CreatedAt   time.Time
+}
+
+func (q *Queries) ListActiveUsers(ctx context.Context, arg ListActiveUsersParams) ([]ListActiveUsersRow, error) {
+	rows, err := q.db.Query(ctx, listActiveUsers, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveUsersRow
+	for rows.Next() {
+		var i ListActiveUsersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.DisplayName,
+			&i.IsAdmin,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockActiveAdmins = `-- name: LockActiveAdmins :many
+select id
+from users
+where is_admin
+  and deleted_at is null
+order by id
+for update
+`
+
+// Serialises every admin change: callers lock the admin rows first, in id order.
+func (q *Queries) LockActiveAdmins(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.Query(ctx, lockActiveAdmins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setUserAdmin = `-- name: SetUserAdmin :one
+update users
+set is_admin = $1
+where id = $2
+returning id, email, display_name, is_admin, created_at
+`
+
+type SetUserAdminParams struct {
+	IsAdmin bool
+	ID      int64
+}
+
+type SetUserAdminRow struct {
+	ID          int64
+	Email       string
+	DisplayName string
+	IsAdmin     bool
+	CreatedAt   time.Time
+}
+
+func (q *Queries) SetUserAdmin(ctx context.Context, arg SetUserAdminParams) (SetUserAdminRow, error) {
+	row := q.db.QueryRow(ctx, setUserAdmin, arg.IsAdmin, arg.ID)
+	var i SetUserAdminRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.IsAdmin,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const softDeleteUser = `-- name: SoftDeleteUser :exec
+update users
+set deleted_at = now()
+where id = $1
+  and deleted_at is null
+`
+
+func (q *Queries) SoftDeleteUser(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, softDeleteUser, id)
+	return err
 }

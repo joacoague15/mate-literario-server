@@ -112,3 +112,84 @@ func (s *PgStore) DeleteSession(ctx context.Context, sessionID int64) error {
 	}
 	return nil
 }
+
+// ListActiveUsers returns up to limit active members with an id above afterID.
+func (s *PgStore) ListActiveUsers(ctx context.Context, afterID int64, limit int32) ([]User, error) {
+	rows, err := s.q.ListActiveUsers(ctx, accountdb.ListActiveUsersParams{AfterID: afterID, RowLimit: limit})
+	if err != nil {
+		return nil, fmt.Errorf("select users: %w", err)
+	}
+	users := make([]User, 0, len(rows))
+	for _, r := range rows {
+		users = append(users, User{
+			ID:          r.ID,
+			Email:       r.Email,
+			DisplayName: r.DisplayName,
+			IsAdmin:     r.IsAdmin,
+			CreatedAt:   r.CreatedAt,
+		})
+	}
+	return users, nil
+}
+
+// ChangeMember grants admin, revokes admin, or removes a member in one
+// transaction. It locks the active admin rows first (always in id order, then
+// the target), so concurrent changes run one after another. Under READ
+// COMMITTED a waiting transaction re-reads the locked rows, so a caller
+// demoted by the transaction it waited on is no longer an admin here.
+func (s *PgStore) ChangeMember(ctx context.Context, callerID, targetID int64, op memberOp) (User, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("begin: %w", err)
+	}
+	// A no-op after Commit; on failure the original error is the one to return.
+	defer tx.Rollback(ctx)
+
+	qtx := s.q.WithTx(tx)
+	admins, err := qtx.LockActiveAdmins(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("lock admins: %w", err)
+	}
+
+	row, err := qtx.GetActiveUserForUpdate(ctx, targetID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("lock target: %w", err)
+	}
+	target := User{
+		ID:          row.ID,
+		Email:       row.Email,
+		DisplayName: row.DisplayName,
+		IsAdmin:     row.IsAdmin,
+		CreatedAt:   row.CreatedAt,
+	}
+
+	if err := checkAdminChange(callerID, admins, target, op); err != nil {
+		return User{}, err
+	}
+
+	switch op {
+	case opGrantAdmin, opRevokeAdmin:
+		want := op == opGrantAdmin
+		if target.IsAdmin != want {
+			updated, err := qtx.SetUserAdmin(ctx, accountdb.SetUserAdminParams{ID: targetID, IsAdmin: want})
+			if err != nil {
+				return User{}, fmt.Errorf("update admin: %w", err)
+			}
+			target.IsAdmin = updated.IsAdmin
+		}
+	case opRemove:
+		if err := qtx.SoftDeleteUser(ctx, targetID); err != nil {
+			return User{}, fmt.Errorf("soft delete user: %w", err)
+		}
+	default:
+		return User{}, fmt.Errorf("unknown member operation %d", op)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, fmt.Errorf("commit: %w", err)
+	}
+	return target, nil
+}

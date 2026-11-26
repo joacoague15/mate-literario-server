@@ -2,9 +2,11 @@ package account
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,8 +24,9 @@ type fakeStore struct {
 }
 
 type fakeUser struct {
-	user User
-	hash string
+	user    User
+	hash    string
+	deleted bool
 }
 
 func newFakeStore() *fakeStore {
@@ -48,7 +51,7 @@ func (f *fakeStore) CreateUserWithSession(_ context.Context, email, displayName,
 
 func (f *fakeStore) GetActiveUserByEmail(_ context.Context, email string) (User, string, error) {
 	fu, ok := f.users[strings.ToLower(email)]
-	if !ok {
+	if !ok || fu.deleted {
 		return User{}, "", ErrNotFound
 	}
 	return fu.user, fu.hash, nil
@@ -66,6 +69,12 @@ func (f *fakeStore) GetSessionIdentity(_ context.Context, tokenHash []byte) (Ide
 	if !ok {
 		return Identity{}, ErrNotFound
 	}
+	// Like the real join: the member must be active, and is_admin is current.
+	fu, ok := f.userByID(id.UserID)
+	if !ok || fu.deleted {
+		return Identity{}, ErrNotFound
+	}
+	id.IsAdmin = fu.user.IsAdmin
 	return id, nil
 }
 
@@ -76,6 +85,69 @@ func (f *fakeStore) DeleteSession(_ context.Context, sessionID int64) error {
 		}
 	}
 	return nil
+}
+
+func (f *fakeStore) ListActiveUsers(_ context.Context, afterID int64, limit int32) ([]User, error) {
+	var users []User
+	for _, fu := range f.users {
+		if !fu.deleted && fu.user.ID > afterID {
+			users = append(users, fu.user)
+		}
+	}
+	slices.SortFunc(users, func(a, b User) int { return cmp.Compare(a.ID, b.ID) })
+	if len(users) > int(limit) {
+		users = users[:limit]
+	}
+	return users, nil
+}
+
+func (f *fakeStore) ChangeMember(_ context.Context, callerID, targetID int64, op memberOp) (User, error) {
+	var admins []int64
+	for _, fu := range f.users {
+		if fu.user.IsAdmin && !fu.deleted {
+			admins = append(admins, fu.user.ID)
+		}
+	}
+	slices.Sort(admins)
+
+	target, ok := f.userByID(targetID)
+	if !ok || target.deleted {
+		return User{}, ErrNotFound
+	}
+	if err := checkAdminChange(callerID, admins, target.user, op); err != nil {
+		return User{}, err
+	}
+	switch op {
+	case opGrantAdmin:
+		target.user.IsAdmin = true
+	case opRevokeAdmin:
+		target.user.IsAdmin = false
+	case opRemove:
+		target.deleted = true
+	}
+	f.users[strings.ToLower(target.user.Email)] = target
+	return target.user, nil
+}
+
+// userByID finds a user, removed or not.
+func (f *fakeStore) userByID(id int64) (fakeUser, bool) {
+	for _, fu := range f.users {
+		if fu.user.ID == id {
+			return fu, true
+		}
+	}
+	return fakeUser{}, false
+}
+
+// makeAdmin stands in for the documented first-admin SQL.
+func (f *fakeStore) makeAdmin(t *testing.T, id int64) {
+	t.Helper()
+	fu, ok := f.userByID(id)
+	if !ok {
+		t.Fatalf("makeAdmin: no user %d", id)
+	}
+	fu.user.IsAdmin = true
+	f.users[strings.ToLower(fu.user.Email)] = fu
 }
 
 func TestSignUpValidation(t *testing.T) {

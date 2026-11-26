@@ -1,6 +1,7 @@
 package account
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/users", h.signUp)
 	mux.HandleFunc("POST /v1/sessions", h.logIn)
 	mux.Handle("DELETE /v1/sessions/current", h.RequireAuth(http.HandlerFunc(h.logOut)))
+
+	mux.Handle("GET /v1/users", h.RequireAuth(http.HandlerFunc(h.listMembers)))
+	mux.Handle("PUT /v1/users/{id}/admin", h.RequireAuth(http.HandlerFunc(h.grantAdmin)))
+	mux.Handle("DELETE /v1/users/{id}/admin", h.RequireAuth(http.HandlerFunc(h.revokeAdmin)))
+	mux.Handle("DELETE /v1/users/{id}", h.RequireAuth(http.HandlerFunc(h.removeMember)))
 }
 
 // RequireAuth lets a request through only with a valid bearer token, and
@@ -75,6 +81,11 @@ type sessionResponse struct {
 	User  userResponse `json:"user"`
 }
 
+type memberPageResponse struct {
+	Users      []userResponse `json:"users"`
+	NextCursor *string        `json:"next_cursor"` // null on the last page
+}
+
 func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	var req signUpRequest
 	if err := api.DecodeJSON(w, r, &req); err != nil {
@@ -108,9 +119,8 @@ func (h *Handler) logIn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) logOut(w http.ResponseWriter, r *http.Request) {
-	id, ok := IdentityFrom(r.Context())
+	id, ok := h.identity(w, r)
 	if !ok {
-		h.internalError(w, errors.New("logout reached without an identity"))
 		return
 	}
 	if err := h.svc.LogOut(r.Context(), id); err != nil {
@@ -118,6 +128,87 @@ func (h *Handler) logOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.identity(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	page, err := h.svc.ListMembers(r.Context(), id, q.Get("limit"), q.Get("cursor"))
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	resp := memberPageResponse{Users: make([]userResponse, 0, len(page.Users))}
+	for _, u := range page.Users {
+		resp.Users = append(resp.Users, toUserResponse(u))
+	}
+	if page.NextCursor != "" {
+		resp.NextCursor = &page.NextCursor
+	}
+	api.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) grantAdmin(w http.ResponseWriter, r *http.Request) {
+	h.changeAdmin(w, r, h.svc.GrantAdmin)
+}
+
+func (h *Handler) revokeAdmin(w http.ResponseWriter, r *http.Request) {
+	h.changeAdmin(w, r, h.svc.RevokeAdmin)
+}
+
+func (h *Handler) changeAdmin(w http.ResponseWriter, r *http.Request, change func(context.Context, Identity, int64) (User, error)) {
+	id, ok := h.identity(w, r)
+	if !ok {
+		return
+	}
+	targetID, ok := pathUserID(r)
+	if !ok {
+		writeUserNotFound(w)
+		return
+	}
+	user, err := change(r.Context(), id, targetID)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, toUserResponse(user))
+}
+
+func (h *Handler) removeMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.identity(w, r)
+	if !ok {
+		return
+	}
+	targetID, ok := pathUserID(r)
+	if !ok {
+		writeUserNotFound(w)
+		return
+	}
+	if err := h.svc.RemoveMember(r.Context(), id, targetID); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// identity returns the caller set by RequireAuth. A route registered without
+// RequireAuth is a programming error, answered with a 500.
+func (h *Handler) identity(w http.ResponseWriter, r *http.Request) (Identity, bool) {
+	id, ok := IdentityFrom(r.Context())
+	if !ok {
+		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
+	}
+	return id, ok
+}
+
+// pathUserID parses the {id} path value; anything but a positive integer is
+// treated as an unknown user.
+func pathUserID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
 }
 
 // writeServiceError maps the service's known errors to statuses; anything
@@ -131,6 +222,12 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		api.WriteError(w, http.StatusConflict, "email_taken", ErrEmailTaken.Error())
 	case errors.Is(err, ErrInvalidCredentials):
 		api.WriteError(w, http.StatusUnauthorized, "invalid_credentials", ErrInvalidCredentials.Error())
+	case errors.Is(err, ErrForbidden):
+		api.WriteError(w, http.StatusForbidden, "forbidden", ErrForbidden.Error())
+	case errors.Is(err, ErrNotFound):
+		writeUserNotFound(w)
+	case errors.Is(err, ErrLastAdmin):
+		api.WriteError(w, http.StatusConflict, "last_admin", ErrLastAdmin.Error())
 	default:
 		h.internalError(w, err)
 	}
@@ -143,6 +240,10 @@ func (h *Handler) internalError(w http.ResponseWriter, err error) {
 
 func writeInvalidJSON(w http.ResponseWriter) {
 	api.WriteError(w, http.StatusBadRequest, "invalid_json", "request body must be a single JSON object with only the documented fields")
+}
+
+func writeUserNotFound(w http.ResponseWriter) {
+	api.WriteError(w, http.StatusNotFound, "not_found", "user not found")
 }
 
 func writeUnauthenticated(w http.ResponseWriter) {
@@ -161,14 +262,15 @@ func bearerToken(header string) (string, bool) {
 }
 
 func toSessionResponse(s Session) sessionResponse {
-	return sessionResponse{
-		Token: s.Token,
-		User: userResponse{
-			ID:          strconv.FormatInt(s.User.ID, 10),
-			Email:       s.User.Email,
-			DisplayName: s.User.DisplayName,
-			IsAdmin:     s.User.IsAdmin,
-			CreatedAt:   s.User.CreatedAt.UTC().Format(time.RFC3339),
-		},
+	return sessionResponse{Token: s.Token, User: toUserResponse(s.User)}
+}
+
+func toUserResponse(u User) userResponse {
+	return userResponse{
+		ID:          strconv.FormatInt(u.ID, 10),
+		Email:       u.Email,
+		DisplayName: u.DisplayName,
+		IsAdmin:     u.IsAdmin,
+		CreatedAt:   u.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }

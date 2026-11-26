@@ -7,41 +7,6 @@
 > finding is `open` or `fixed`, then archives resolved findings with the work
 > and resets this file.
 
-### F-01 [P3] fixed - Compose publishes Postgres on all host interfaces with example credentials
-
-**File:** docker-compose.yml:9
-**Found:** 2026-11-25 by /audit independent (scope: current; lens: security)
-**Why it matters:** `"5432:5432"` binds the dev database to every host
-interface (Docker also bypasses host firewalls such as ufw on Linux). With the
-`.env.example` credentials copied as-is, anyone on the same network can log in
-to the local database. Low impact because it is local dev data only.
-**Suggested fix:** Bind to loopback: `"127.0.0.1:5432:5432"` (optionally the
-same for `"127.0.0.1:8080:8080"`). Host `go run .`, `psql` via `docker compose
-exec`, and the `api` service (which uses the compose network) all keep working.
-Current requirement lost: None (LAN access to the dev database is not a
-requirement).
-**Resolution:**
-
-### F-02 [P2] fixed - No .gitattributes: Windows checkouts turn sources to CRLF and fail gofmt
-
-**File:** .gitattributes (missing)
-**Found:** 2026-11-25 by /audit (scope: full; lens: quality)
-**Why it matters:** The machine's system git config sets `core.autocrlf=true`
-and the repo declares no line-ending policy. Committed blobs are LF
-(`git ls-files --eol` shows `i/lf`), but every checkout rewrites the working
-tree as CRLF (`w/crlf`). On a clean `master`, the documented format check
-`gofmt -l .` lists all 6 Go files, and `go mod tidy -diff` reports a full diff
-of `go.sum`. Every later `/implement` and `/complete` gate that runs gofmt
-will fail spuriously, or tempt a "reformat everything" change. Blueprint's
-overview fingerprint also hashes working-tree bytes, so the CRLF plans will
-look like drift.
-**Suggested fix:** Add a one-line `.gitattributes` with `* text=auto eol=lf`.
-Commit it, then refresh the working copy from a clean tree (for example
-`git rm -r --cached -q . && git reset --hard`, run only with no uncommitted
-work) so the files come back as LF. Committed history is unaffected because
-the index is already LF. Current requirement lost: None.
-**Resolution:**
-
 ### F-03 [P3] open - NUL characters in display name or login email reach Postgres and return 500
 
 **File:** internal/account/service.go:188
@@ -65,7 +30,7 @@ table-driven tests. Current requirement lost: None.
 
 ### F-04 [P3] open - Account database calls run without a deadline
 
-**File:** internal/account/store.go:244
+**File:** internal/account/store.go:33
 **Found:** 2026-11-25 by /audit independent (scope: current; lens: performance)
 **Why it matters:** coding-standards.md (Context) says every outbound database
 call has a timeout. The new store methods (sign-up transaction, user lookup,
@@ -78,22 +43,10 @@ project's scale.
 **Suggested fix:** Bound each store call with `context.WithTimeout(ctx, ...)`
 plus `defer cancel()` (one small constant in `store.go`), or bound the request
 once in the account handlers. Current requirement lost: None.
-**Resolution:**
-
-### F-05 [P3] open - openapi.yaml omits the 500 internal response
-
-**File:** openapi.yaml:54
-**Found:** 2026-11-25 by /audit independent (scope: current; lens: quality)
-**Why it matters:** The spec's Data / contracts section says unexpected errors
-return `500 internal`, and step 5 asks for every listed status. All three
-account endpoints can return it (`writeServiceError` default branch,
-`RequireAuth` lookup failure, logout delete failure in
-internal/account/handler.go:46 and :116), but no operation documents a `500`
-response, so the future UI's reference is incomplete.
-**Suggested fix:** Add one shared `components/responses/Internal` (Error
-schema, code `internal`) and reference it as `"500"` on the three `/v1`
-operations. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open.
+File reference corrected from `store.go:244` (a diff line number) to
+`store.go:33`, the first store call; all five methods (store.go:32-113) use the
+bare request context.
 
 ### F-06 [P3] open - Handler status mapping has no httptest coverage
 
@@ -110,4 +63,71 @@ checks. A wrong status, code string, or JSON field name would pass
 `Handler.Register` on a mux with the existing `fakeStore`: sign-up `201` (body
 fields), `400 invalid_json`, `422 validation_failed`, `409 email_taken`, login
 `401 invalid_credentials`, and logout `204`. Current requirement lost: None.
+**Resolution:**
+
+### F-07 [P3] open - internal/server has no tests for its status mapping
+
+**File:** internal/server/server.go:102
+**Found:** 2026-11-26 by /audit (scope: full; lens: tests)
+**Why it matters:** coding-standards.md (Testing in Go) puts handler status
+mapping through `httptest` in the test scope, but `internal/server` has no
+test file. Its contract-bearing paths are covered only by the manual runtime
+checks from Feature 1a: `/readyz` answering `503 not_ready` when the ping
+fails (server.go:105), the catch-all `404 not_found` (server.go:113),
+`recoverPanic` turning a panic into a JSON `500 internal` while re-panicking
+`http.ErrAbortHandler` (middleware.go:44), and `requestID` replacing a
+client-sent `X-Request-Id` (middleware.go:74). A regression in any of these
+(for example a middleware reorder that leaves the request id empty in the
+panic log) would pass `go test ./...`.
+**Suggested fix:** Add `server_test.go` with one table-driven `httptest` test
+that calls `New(0, discardLogger, fakePinger, register)` and drives
+`s.httpServer.Handler` directly: `/healthz` 200, `/readyz` 200 and 503 (fake
+`Ping` returning an error), unknown path 404, a registered route that panics
+→ 500 JSON with a non-empty `X-Request-Id`, and a client `X-Request-Id` that
+is not echoed back. No new dependency. Current requirement lost: None.
+**Resolution:**
+
+### F-08 [P3] open - Member routes' 500 internal row has no handler test
+
+**File:** internal/account/handler_test.go:77
+**Found:** 2026-11-26 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The spec's Testing section asks the `httptest` suite to
+cover "status, `code`, and body shape for every row of the error table". The
+`500 internal` row is the only one `TestMemberRoutes` does not exercise: no
+case makes `ListActiveUsers` or `ChangeMember` fail, so a regression in the
+`writeServiceError` default branch (handler.go:216), such as leaking the
+wrapped store error text to the client or answering with a different status,
+would still pass `go test ./...`. Low impact; the existing mapping is correct
+by inspection.
+**Suggested fix:** Give `fakeStore` an optional injected error (for example a
+`failWith error` field returned by `ListActiveUsers` and `ChangeMember` when
+set) and add two `TestMemberRoutes` cases (list and one change route) that
+assert `500`, code `internal`, and that the body does not contain the injected
+error text. No new dependency. Current requirement lost: None.
+**Resolution:**
+
+### F-09 [P3] unverified - Admin lock and target lock are two statements, so lock order can invert
+
+**File:** internal/account/store.go:149
+**Found:** 2026-11-26 by /audit (scope: current; lens: performance)
+**Why it matters:** `ChangeMember` locks the active admins (in id order) and
+then, in a second statement, the target. A target that became an admin after
+the first statement's snapshot is not in the locked admin set, so it is locked
+out of order. Constructed interleaving, with A (id 7) the only admin and B
+(id 3) a member: tx0 "A grants B" holds A; tx1 "A revokes B" waits on A, then
+after tx0 commits holds only A (its snapshot never saw B as an admin); tx3,
+any change started after tx0's commit, locks B(3) and then waits on A(7);
+tx1 now waits on B(3). That is a deadlock: Postgres aborts one side (`40P01`)
+and the caller gets `500 internal`. The same stale snapshot also makes tx1
+answer a needless `409 last_admin` even though B is now an admin. Data and the
+last-admin guard stay correct. It needs three overlapping admin requests within
+milliseconds, so it was not reproduced. Also raised as remaining risk in the
+Feature 2 independent review.
+**Suggested fix:** Lock the admins and the target in one ordered statement,
+for example `select id, is_admin from users where deleted_at is null and
+(is_admin or id = $1) order by id for update`. Derive the admin list from the
+returned (re-checked) `is_admin` values, and the not-found case from the target
+row's absence. One lock pass in id order removes the inversion and the stale
+409. Keep `GetActiveUserForUpdate` only if the target's columns are still
+needed. Current requirement lost: None.
 **Resolution:**

@@ -64,6 +64,94 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    get:
+      summary: List members
+      description: |
+        Admins only. Active members (removed members are never listed), ordered
+        by id. Pass the previous page's `next_cursor` as `cursor` for the next
+        page.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque; use the `next_cursor` value from the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of active members.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/users/{id}:
+    delete:
+      summary: Remove a member
+      description: |
+        Admins only. Soft delete: the member's comments, votes, and XP history
+        stay, their tokens stop working at once, and their email stays taken.
+        An admin may remove themselves unless they are the last admin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+      responses:
+        "204":
+          description: Member removed.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/LastAdmin" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/users/{id}/admin:
+    put:
+      summary: Grant admin
+      description: Admins only. Granting to someone who is already an admin changes nothing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+      responses:
+        "200":
+          description: The user, now an admin.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      summary: Revoke admin
+      description: |
+        Admins only. Revoking from a non-admin changes nothing. An admin may
+        revoke their own admin unless they are the last admin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+      responses:
+        "200":
+          description: The user, no longer an admin.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/LastAdmin" }
+        "500": { $ref: "#/components/responses/Internal" }
 
   /v1/sessions:
     post:
@@ -89,6 +177,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
 
   /v1/sessions/current:
     delete:
@@ -100,6 +189,7 @@ paths:
         "204":
           description: Session ended. The token no longer works.
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "500": { $ref: "#/components/responses/Internal" }
 
 components:
   securitySchemes:
@@ -110,6 +200,14 @@ components:
         The session token from sign up or log in, sent as
         `Authorization: Bearer <token>`. Tokens never expire; they stop working
         on logout or when the member is removed.
+
+  parameters:
+    UserID:
+      name: id
+      in: path
+      required: true
+      description: The user's id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["1"] }
 
   responses:
     InvalidJSON:
@@ -129,6 +227,26 @@ components:
       headers:
         WWW-Authenticate:
           schema: { type: string, const: Bearer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: "The caller is not an active admin. Error code: `forbidden`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "No active member has this id (removed members count as missing). Error code: `not_found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    LastAdmin:
+      description: "The change would leave the club without an active admin. Error code: `last_admin`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Internal:
+      description: "Unexpected server error, logged with the request id. Error code: `internal`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -194,3 +312,15 @@ components:
         display_name: { type: string, examples: [Ana] }
         is_admin: { type: boolean }
         created_at: { type: string, format: date-time, examples: ["2026-11-25T20:00:00Z"] }
+
+    MemberPage:
+      type: object
+      required: [users, next_cursor]
+      properties:
+        users:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` for the next page; `null` on the last page.
+          examples: ["57"]

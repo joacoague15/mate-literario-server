@@ -11,3 +11,14 @@ sql:
         overrides:
           - db_type: timestamptz
             go_type: time.Time
+  - engine: postgresql
+    schema: internal/database/migrations
+    queries: internal/book/queries.sql
+    gen:
+      go:
+        package: bookdb
+        out: internal/book/bookdb
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time

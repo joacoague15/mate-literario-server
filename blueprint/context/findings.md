@@ -131,3 +131,44 @@ row's absence. One lock pass in id order removes the inversion and the stale
 409. Keep `GetActiveUserForUpdate` only if the target's columns are still
 needed. Current requirement lost: None.
 **Resolution:**
+
+### F-10 [P2] open - Book catalog has no recorded evidence for its SQL find-or-create path
+
+**File:** blueprint/context/current-feature.md:168
+**Found:** 2026-11-26 by /audit independent (scope: current; lens: tests)
+**Why it matters:** Step 4 is checked, but its Done-when says "Record whether
+this smoke test was run", and the spec records nothing either way. The spec's
+Testing section says the `on conflict` path is covered only by that smoke test,
+and the unit tests use a hand-written fake whose dedup logic is Go
+(`strings.ToLower(strings.TrimSpace(...))`, book_test.go:26), not the SQL. So
+the feature's core behavior has no automated or recorded evidence: the
+expression conflict target in `CreateBookIfAbsent` (queries.sql:5) inferring
+`books_title_author_key`, the `pgx.ErrNoRows` -> `GetBookByKey` fallback
+(store.go:37-45), and a case- and space-different duplicate answering `200`
+with the same id. By inspection the conflict target matches the index
+expressions exactly and sqlc 1.29 accepted it, so no defect is confirmed; a
+mismatch would surface as a `500` on every duplicate add instead.
+**Suggested fix:** Run the step 4 smoke test against `docker compose up
+--build` (sign up, POST a book -> 201, POST it again with different case and
+surrounding spaces -> 200 with the same id, GET by id -> 200), then record in
+the spec whether it ran and its result. If Docker is unavailable, record that
+it was not run. No code change. Current requirement lost: None.
+**Resolution:**
+
+### F-11 [P3] open - Book store database calls run without a deadline
+
+**File:** internal/book/store.go:29
+**Found:** 2026-11-26 by /audit independent (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound database
+call has a timeout. The new `PgStore` runs `CreateBookIfAbsent`,
+`GetBookByKey` (store.go:41), and `GetBook` (store.go:51) on the bare request
+context. `http.Server.WriteTimeout` does not cancel the handler context, so a
+stalled database holds the request and a pool connection until the client
+disconnects. This repeats open finding F-04 (account store) in new code; the
+spec scoped F-04 out to `/fix` but kept F-03's bug class out of this package,
+not this one. Low impact at the project's scale.
+**Suggested fix:** Fix together with F-04: either bound each store call with
+`context.WithTimeout` plus `defer cancel()` and one small constant, or bound
+the request once in shared middleware so both packages are covered. Current
+requirement lost: None.
+**Resolution:**

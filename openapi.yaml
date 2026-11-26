@@ -191,6 +191,55 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/books:
+    post:
+      summary: Add a book to the catalog
+      description: |
+        Any member. Find-or-create: if a book with the same title and author
+        already exists (surrounding spaces trimmed, case ignored), nothing is
+        written and that book is returned with `200`, keeping its original
+        spelling and `created_by`. Retrying the same request is safe.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBookRequest" }
+      responses:
+        "201":
+          description: Book added; `created_by` is the caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "200":
+          description: The book already existed; it is returned unchanged.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/books/{id}:
+    get:
+      summary: View a book's details
+      description: Any member.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      responses:
+        "200":
+          description: The book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -208,6 +257,12 @@ components:
       required: true
       description: The user's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["1"] }
+    BookID:
+      name: id
+      in: path
+      required: true
+      description: The book's id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["12"] }
 
   responses:
     InvalidJSON:
@@ -237,6 +292,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     NotFound:
       description: "No active member has this id (removed members count as missing). Error code: `not_found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BookNotFound:
+      description: "No book has this id. Error code: `not_found`, message `book not found`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -324,3 +384,40 @@ components:
           type: [string, "null"]
           description: Pass as `cursor` for the next page; `null` on the last page.
           examples: ["57"]
+
+    CreateBookRequest:
+      type: object
+      additionalProperties: false
+      required: [title, author]
+      properties:
+        title:
+          type: string
+          description: |
+            Surrounding spaces are trimmed; 1 to 200 characters, no NUL. Member-entered
+            plain text: a UI must render it as text, never as HTML.
+          examples: [Rayuela]
+        author:
+          type: string
+          description: |
+            Surrounding spaces are trimmed; 1 to 200 characters, no NUL. Member-entered
+            plain text: a UI must render it as text, never as HTML.
+          examples: [Julio Cortázar]
+
+    Book:
+      type: object
+      required: [id, title, author, created_by, created_at]
+      properties:
+        id: { type: string, examples: ["12"] }
+        title:
+          type: string
+          description: Member-entered plain text; render as text, never as HTML.
+          examples: [Rayuela]
+        author:
+          type: string
+          description: Member-entered plain text; render as text, never as HTML.
+          examples: [Julio Cortázar]
+        created_by:
+          type: string
+          description: Id of the member who added the book (who may since have been removed).
+          examples: ["3"]
+        created_at: { type: string, format: date-time, examples: ["2026-11-26T18:00:00Z"] }

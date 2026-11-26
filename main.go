@@ -4,11 +4,13 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/joacoague15/mate-literario-server/internal/account"
+	"github.com/joacoague15/mate-literario-server/internal/book"
 	"github.com/joacoague15/mate-literario-server/internal/config"
 	"github.com/joacoague15/mate-literario-server/internal/database"
 	"github.com/joacoague15/mate-literario-server/internal/server"
@@ -48,6 +50,11 @@ func run(logger *slog.Logger) error {
 	}
 
 	accounts := account.NewHandler(account.NewService(account.NewStore(pool)), logger)
+	books := book.NewHandler(book.NewService(book.NewStore(pool)), logger, accounts.RequireAuth)
 
-	return server.New(cfg.Port, logger, pool, accounts.Register).Run(ctx)
+	register := func(mux *http.ServeMux) {
+		accounts.Register(mux)
+		books.Register(mux)
+	}
+	return server.New(cfg.Port, logger, pool, register).Run(ctx)
 }

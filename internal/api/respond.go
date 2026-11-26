@@ -32,3 +32,8 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 func WriteError(w http.ResponseWriter, status int, code, message string) {
 	WriteJSON(w, status, errorBody{Error: errorDetail{Code: code, Message: message}})
 }
+
+// WriteInvalidJSON answers a body that DecodeJSON rejected.
+func WriteInvalidJSON(w http.ResponseWriter) {
+	WriteError(w, http.StatusBadRequest, "invalid_json", "request body must be a single JSON object with only the documented fields")
+}

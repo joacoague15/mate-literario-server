@@ -89,7 +89,7 @@ type memberPageResponse struct {
 func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 	var req signUpRequest
 	if err := api.DecodeJSON(w, r, &req); err != nil {
-		writeInvalidJSON(w)
+		api.WriteInvalidJSON(w)
 		return
 	}
 	session, err := h.svc.SignUp(r.Context(), SignUpInput{
@@ -107,7 +107,7 @@ func (h *Handler) signUp(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) logIn(w http.ResponseWriter, r *http.Request) {
 	var req logInRequest
 	if err := api.DecodeJSON(w, r, &req); err != nil {
-		writeInvalidJSON(w)
+		api.WriteInvalidJSON(w)
 		return
 	}
 	session, err := h.svc.LogIn(r.Context(), req.Email, req.Password)
@@ -236,10 +236,6 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 func (h *Handler) internalError(w http.ResponseWriter, err error) {
 	h.logger.Error("account request failed", "error", err.Error(), "request_id", w.Header().Get(api.RequestIDHeader))
 	api.WriteError(w, http.StatusInternalServerError, "internal", "internal server error")
-}
-
-func writeInvalidJSON(w http.ResponseWriter) {
-	api.WriteError(w, http.StatusBadRequest, "invalid_json", "request body must be a single JSON object with only the documented fields")
 }
 
 func writeUserNotFound(w http.ResponseWriter) {

@@ -5,7 +5,7 @@
 - [x] 3. **Book catalog** - add books and view a book's details
 - [x] 4. **Proposals** - members recommend a book; one live proposal per book
 - [x] 5. **XP ledger** - automatic points for a proposal, with no double awards
-- [ ] 6. **Voting** - vote or unvote on proposals, with vote counts
+- [x] 6. **Voting** - vote or unvote on proposals, with vote counts
 - [ ] 7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly
 - [ ] 8. **Library** - list books by status: proposed, currently reading, already read
 - [ ] 9. **Meetings** - admins create and edit meetings for the current book

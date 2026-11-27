@@ -7,6 +7,7 @@ package proposaldb
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -40,13 +41,32 @@ func (q *Queries) CreateProposalIfAbsent(ctx context.Context, arg CreateProposal
 	return i, err
 }
 
+const deleteVote = `-- name: DeleteVote :exec
+delete from votes
+where proposal_id = $1
+  and user_id = $2
+`
+
+type DeleteVoteParams struct {
+	ProposalID int64
+	UserID     int64
+}
+
+func (q *Queries) DeleteVote(ctx context.Context, arg DeleteVoteParams) error {
+	_, err := q.db.Exec(ctx, deleteVote, arg.ProposalID, arg.UserID)
+	return err
+}
+
 const getOpenProposalForBook = `-- name: GetOpenProposalForBook :one
 select id, book_id, proposed_by, status, pitch, created_at
 from proposals
 where book_id = $1
   and status = 'reading_proposal'
+for share
 `
 
+// FOR SHARE holds the row until commit, so its status cannot change between
+// this lookup and the caller's vote.
 func (q *Queries) GetOpenProposalForBook(ctx context.Context, bookID int64) (Proposal, error) {
 	row := q.db.QueryRow(ctx, getOpenProposalForBook, bookID)
 	var i Proposal
@@ -61,15 +81,57 @@ func (q *Queries) GetOpenProposalForBook(ctx context.Context, bookID int64) (Pro
 	return i, err
 }
 
-const getProposal = `-- name: GetProposal :one
-select id, book_id, proposed_by, status, pitch, created_at
+const getProposalStatusForShare = `-- name: GetProposalStatusForShare :one
+select status
 from proposals
 where id = $1
+for share
 `
 
-func (q *Queries) GetProposal(ctx context.Context, id int64) (Proposal, error) {
-	row := q.db.QueryRow(ctx, getProposal, id)
-	var i Proposal
+// FOR SHARE blocks a concurrent status UPDATE until commit, so a vote never
+// lands on a proposal that has already left reading_proposal.
+func (q *Queries) GetProposalStatusForShare(ctx context.Context, id int64) (ProposalStatus, error) {
+	row := q.db.QueryRow(ctx, getProposalStatusForShare, id)
+	var status ProposalStatus
+	err := row.Scan(&status)
+	return status, err
+}
+
+const getProposalWithVotes = `-- name: GetProposalWithVotes :one
+select p.id, p.book_id, p.proposed_by, p.status, p.pitch, p.created_at,
+       (select count(*)
+        from votes v
+        join users u on u.id = v.user_id and u.deleted_at is null
+        where v.proposal_id = p.id)::bigint as vote_count,
+       exists (select 1
+               from votes v
+               where v.proposal_id = p.id
+                 and v.user_id = $1)::boolean as voted
+from proposals p
+where p.id = $2
+`
+
+type GetProposalWithVotesParams struct {
+	CallerID int64
+	ID       int64
+}
+
+type GetProposalWithVotesRow struct {
+	ID         int64
+	BookID     int64
+	ProposedBy int64
+	Status     ProposalStatus
+	Pitch      pgtype.Text
+	CreatedAt  time.Time
+	VoteCount  int64
+	Voted      bool
+}
+
+// vote_count follows the proposal_vote_counts rule (removed members' votes do
+// not count) but for a proposal in any status, so a closed one keeps its tally.
+func (q *Queries) GetProposalWithVotes(ctx context.Context, arg GetProposalWithVotesParams) (GetProposalWithVotesRow, error) {
+	row := q.db.QueryRow(ctx, getProposalWithVotes, arg.CallerID, arg.ID)
+	var i GetProposalWithVotesRow
 	err := row.Scan(
 		&i.ID,
 		&i.BookID,
@@ -77,6 +139,24 @@ func (q *Queries) GetProposal(ctx context.Context, id int64) (Proposal, error) {
 		&i.Status,
 		&i.Pitch,
 		&i.CreatedAt,
+		&i.VoteCount,
+		&i.Voted,
 	)
 	return i, err
+}
+
+const insertVote = `-- name: InsertVote :exec
+insert into votes (proposal_id, user_id)
+values ($1, $2)
+on conflict (proposal_id, user_id) do nothing
+`
+
+type InsertVoteParams struct {
+	ProposalID int64
+	UserID     int64
+}
+
+func (q *Queries) InsertVote(ctx context.Context, arg InsertVoteParams) error {
+	_, err := q.db.Exec(ctx, insertVote, arg.ProposalID, arg.UserID)
+	return err
 }

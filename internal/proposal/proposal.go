@@ -1,5 +1,6 @@
-// Package proposal holds book proposals: a member recommends a catalog book
-// for the club to read, with at most one open proposal per book.
+// Package proposal holds book proposals and their votes: a member recommends a
+// catalog book for the club to read, with at most one open proposal per book,
+// and members vote for the open proposals they want to read.
 package proposal
 
 import (
@@ -20,6 +21,9 @@ var (
 	ErrNotFound = errors.New("proposal not found")
 	// ErrBookNotFound is returned when proposing a book that does not exist.
 	ErrBookNotFound = errors.New("book not found")
+	// ErrVotingClosed is returned when voting or unvoting on a proposal that
+	// is no longer reading_proposal.
+	ErrVotingClosed = errors.New("voting is closed for this proposal")
 )
 
 // ValidationError reports a request field that breaks an input rule.
@@ -38,17 +42,27 @@ type Proposal struct {
 	Status     string  // a proposal_status enum value
 	Pitch      *string // nil when the proposer gave none
 	CreatedAt  time.Time
+	VoteCount  int64 // votes from members who are not removed
+	Voted      bool  // whether the caller has voted
 }
 
 // Store persists proposals.
 type Store interface {
 	// FindOrCreate inserts an open proposal for bookID together with the
 	// proposer's XP award, or returns the book's existing open proposal and
-	// awards nothing. created reports an insert. It returns ErrBookNotFound
-	// when bookID has no book.
+	// awards nothing. Either way it records proposedBy's vote on the returned
+	// proposal. created reports an insert. It returns ErrBookNotFound when
+	// bookID has no book.
 	FindOrCreate(ctx context.Context, bookID, proposedBy int64, pitch *string) (p Proposal, created bool, err error)
-	// Get returns ErrNotFound for an unknown id.
-	Get(ctx context.Context, id int64) (Proposal, error)
+	// Get returns the proposal with Voted set for callerID, or ErrNotFound
+	// for an unknown id.
+	Get(ctx context.Context, id, callerID int64) (Proposal, error)
+	// Vote records userID's vote; voting twice changes nothing. Unvote
+	// removes it; unvoting without a vote changes nothing. Both return the
+	// proposal as read for userID, ErrNotFound for an unknown id, or
+	// ErrVotingClosed when the proposal is not reading_proposal.
+	Vote(ctx context.Context, proposalID, userID int64) (Proposal, error)
+	Unvote(ctx context.Context, proposalID, userID int64) (Proposal, error)
 }
 
 // Service holds the proposal rules.
@@ -75,11 +89,29 @@ func (s *Service) Create(ctx context.Context, callerID, bookID int64, pitch stri
 	return prop, created, nil
 }
 
-// Get returns the proposal with the given id.
-func (s *Service) Get(ctx context.Context, id int64) (Proposal, error) {
-	p, err := s.store.Get(ctx, id)
+// Get returns the proposal with the given id, with Voted set for callerID.
+func (s *Service) Get(ctx context.Context, callerID, id int64) (Proposal, error) {
+	p, err := s.store.Get(ctx, id, callerID)
 	if err != nil {
 		return Proposal{}, fmt.Errorf("get proposal: %w", err)
+	}
+	return p, nil
+}
+
+// Vote adds callerID's vote to an open proposal.
+func (s *Service) Vote(ctx context.Context, callerID, proposalID int64) (Proposal, error) {
+	p, err := s.store.Vote(ctx, proposalID, callerID)
+	if err != nil {
+		return Proposal{}, fmt.Errorf("vote: %w", err)
+	}
+	return p, nil
+}
+
+// Unvote removes callerID's vote from an open proposal.
+func (s *Service) Unvote(ctx context.Context, callerID, proposalID int64) (Proposal, error) {
+	p, err := s.store.Unvote(ctx, proposalID, callerID)
+	if err != nil {
+		return Proposal{}, fmt.Errorf("unvote: %w", err)
 	}
 	return p, nil
 }

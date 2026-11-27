@@ -213,6 +213,11 @@ Feature 4): still open. Feature 4's only book-keyed query,
 `book_id = $1 and status = 'reading_proposal'`, which the partial unique index
 `proposals_one_open_per_book` serves, so deferring `proposals (book_id)` to
 Feature 8 as the spec decided adds no cost now.
+Re-examined 2026-11-27 by /audit independent (scope: current, Feature 6,
+target b36b90a): still open; unchanged. Feature 6 adds no book-keyed query.
+Its vote queries filter `votes` by `(proposal_id, user_id)` or
+`proposal_id`, which the `votes` primary key serves, and join `users` by
+primary key.
 
 ### F-13 [P3] open - Proposal store database calls run without a deadline
 
@@ -240,6 +245,21 @@ references moved: `FindOrCreate` now runs `Begin` (store.go:41),
 `Get` is at :102. The transaction also holds the `proposals_one_open_per_book`
 index entry until commit, so a stalled database now also blocks a concurrent
 proposal for the same book. The suggested fix is unchanged.
+Re-examined 2026-11-27 by /audit (scope: current, Feature 6, uncommitted on
+`feature/voting`): still open, and wider. `FindOrCreate` now also runs
+`InsertVote` and `GetProposalWithVotes` before `Commit`. The new `setVote`
+transaction (`Vote`/`Unvote`) runs `GetProposalStatusForShare`, which takes a
+`FOR SHARE` row lock, then the vote write and the read-back, all on the bare
+request context. The duplicate path's `GetOpenProposalForBook` is now also
+`FOR SHARE`. A stalled database therefore also holds a share lock on the
+proposal row, which would block a future status `UPDATE` (Feature 7) on that
+proposal. The suggested fix is unchanged: one request-scoped deadline covers
+all stores.
+Re-examined 2026-11-27 by /audit independent (scope: current, Feature 6,
+target b36b90a): still open, as described above. Current line references:
+`FindOrCreate` begins at store.go:42 and commits at :96, `Get` queries at
+:111, and `setVote` begins at :142 and commits at :166, all on the bare
+request context.
 
 ### F-14 [P3] open - Proposal store has no end-to-end evidence through PgStore
 
@@ -272,6 +292,27 @@ partial-index no-op, and the append-only trigger, but not the Go
 transaction. The live smoke test was not run. Closing this now also requires
 the Feature 5 Try-it-now check: exactly one `proposal_created` row with 2
 points in `xp_events` after a 201 followed by a 200.
+Re-examined 2026-11-27 by /audit (scope: current, Feature 6): still open, but
+narrower. Feature 6's live check (recorded in current-feature.md, Build
+evidence) ran through the rebuilt api container against local Postgres 17.
+It produced HTTP evidence through `PgStore.FindOrCreate`: member A got `201`
+and member B a `200` with the same id, `proposed_by`, and pitch. `xp_events`
+grew by exactly one row across that 201 + 200. `Get` also returned the stored
+proposal. That covers the conflict fallback, the transaction, and the
+Feature 5 one-award check. Still not observed through HTTP:
+- `404 book not found` for an unknown book id (the `23503` /
+  `proposals_book_id_fkey` mapping);
+- a blank pitch round-tripping as `null` (the `pgtype.Text` conversion).
+
+The builder ran that check, not an independent reviewer. Close this after
+those two requests are observed.
+Re-examined 2026-11-27 by /audit independent (scope: current, Feature 6,
+target b36b90a): still open. The independent reviewer did not start Docker or
+a database, so it observed no HTTP run of its own. The two gaps above are
+still unobserved (the `23503` mapping is at store.go:73 and the pitch
+conversion at store.go:172-193). The Feature 6 additions to `FindOrCreate`
+(`InsertVote` and `GetProposalWithVotes` at store.go:89-95) are covered by
+the builder's recorded live check.
 
 ### F-15 [P3] open - Award's rows-to-awarded mapping has no unit test
 
@@ -315,4 +356,21 @@ Feature 11's spec before levels ship (for example, award proposal XP only when
 a proposal is picked, or cap proposal awards per member per period). Do not
 change feature 5's shipped behavior without that decision. Current
 requirement lost: None.
+**Resolution:**
+
+### F-17 [P3] open - Service.Create doc comment still says a duplicate returns the proposal unchanged
+
+**File:** internal/proposal/proposal.go:78
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: quality)
+**Why it matters:** Feature 6 makes a duplicate proposal record the caller's
+vote. The `Store.FindOrCreate` doc (proposal.go:51-55), the `PgStore`
+comment, and `openapi.yaml` were updated to say so. `Service.Create` still
+says it "returns the book's existing open proposal unchanged (created
+false)". The duplicate path now writes a vote and returns a changed
+`vote_count` and `voted`. A reader of the service layer would expect a
+read-only duplicate. Documentation drift only. The behavior is correct and
+tested (`TestCreateDuplicateKeepsOriginal`, `TestCreateRouteDuplicate`).
+**Suggested fix:** Reword the comment, for example "or returns the book's
+existing open proposal with callerID's vote added (created false)". No
+behavior change. Current requirement lost: None.
 **Resolution:**

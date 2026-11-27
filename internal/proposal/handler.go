@@ -1,6 +1,7 @@
 package proposal
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,8 @@ func NewHandler(svc *Service, logger *slog.Logger, requireAuth func(http.Handler
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/books/{id}/proposals", h.requireAuth(http.HandlerFunc(h.create)))
 	mux.Handle("GET /v1/proposals/{id}", h.requireAuth(http.HandlerFunc(h.get)))
+	mux.Handle("PUT /v1/proposals/{id}/vote", h.requireAuth(http.HandlerFunc(h.vote)))
+	mux.Handle("DELETE /v1/proposals/{id}/vote", h.requireAuth(http.HandlerFunc(h.unvote)))
 }
 
 type createRequest struct {
@@ -41,6 +44,8 @@ type proposalResponse struct {
 	Status     string  `json:"status"`
 	Pitch      *string `json:"pitch"` // null, never omitted, when there is no pitch
 	CreatedAt  string  `json:"created_at"`
+	VoteCount  int64   `json:"vote_count"`
+	Voted      bool    `json:"voted"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +77,23 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
-	if _, ok := account.IdentityFrom(r.Context()); !ok {
+	h.withProposal(w, r, h.svc.Get)
+}
+
+// vote and unvote read no body, like PUT/DELETE /v1/users/{id}/admin.
+func (h *Handler) vote(w http.ResponseWriter, r *http.Request) {
+	h.withProposal(w, r, h.svc.Vote)
+}
+
+func (h *Handler) unvote(w http.ResponseWriter, r *http.Request) {
+	h.withProposal(w, r, h.svc.Unvote)
+}
+
+// withProposal runs op for the caller on the {id} proposal and writes the
+// result with 200.
+func (h *Handler) withProposal(w http.ResponseWriter, r *http.Request, op func(ctx context.Context, callerID, proposalID int64) (Proposal, error)) {
+	id, ok := account.IdentityFrom(r.Context())
+	if !ok {
 		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
 		return
 	}
@@ -81,7 +102,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		writeNotFound(w, ErrNotFound)
 		return
 	}
-	p, err := h.svc.Get(r.Context(), proposalID)
+	p, err := op(r.Context(), id.UserID, proposalID)
 	if err != nil {
 		h.writeServiceError(w, err)
 		return
@@ -106,6 +127,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		writeNotFound(w, ErrBookNotFound)
 	case errors.Is(err, ErrNotFound):
 		writeNotFound(w, ErrNotFound)
+	case errors.Is(err, ErrVotingClosed):
+		api.WriteError(w, http.StatusConflict, "voting_closed", ErrVotingClosed.Error())
 	default:
 		h.internalError(w, err)
 	}
@@ -129,5 +152,7 @@ func toProposalResponse(p Proposal) proposalResponse {
 		Status:     p.Status,
 		Pitch:      p.Pitch,
 		CreatedAt:  p.CreatedAt.UTC().Format(time.RFC3339),
+		VoteCount:  p.VoteCount,
+		Voted:      p.Voted,
 	}
 }

@@ -251,9 +251,14 @@ paths:
         same request is safe. A book the club already read can be proposed
         again. Add the book first with `POST /v1/books`.
 
+        Proposing counts as voting: a new proposal (`201`) includes the
+        proposer's vote, and a `200` duplicate records the caller's vote on the
+        existing proposal (once; re-posting adds nothing). The response shows
+        the resulting `vote_count`, with `voted: true`.
+
         A new proposal (`201`) earns the proposer 2 XP, recorded once per
         proposal together with the proposal itself. A `200` duplicate earns
-        nothing.
+        nothing, and votes never earn XP.
       security:
         - bearerAuth: []
       parameters:
@@ -265,12 +270,12 @@ paths:
             schema: { $ref: "#/components/schemas/CreateProposalRequest" }
       responses:
         "201":
-          description: Proposal created in `reading_proposal`; `proposed_by` is the caller.
+          description: Proposal created in `reading_proposal`; `proposed_by` is the caller, and its one vote is theirs.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Proposal" }
         "200":
-          description: The book already had an open proposal; it is returned unchanged.
+          description: The book already had an open proposal; it is returned unchanged except for the caller's vote.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Proposal" }
@@ -283,7 +288,7 @@ paths:
   /v1/proposals/{id}:
     get:
       summary: View a proposal
-      description: Any member. Returns the proposal in any status.
+      description: Any member. Returns the proposal in any status, with its vote count and whether the caller voted.
       security:
         - bearerAuth: []
       parameters:
@@ -296,6 +301,48 @@ paths:
               schema: { $ref: "#/components/schemas/Proposal" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/proposals/{id}/vote:
+    put:
+      summary: Vote for a proposal
+      description: |
+        Any member, on a proposal in `reading_proposal`. Voting again changes
+        nothing, so retrying is safe. No request body is read. Votes earn no XP.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProposalID"
+      responses:
+        "200":
+          description: The proposal, with `voted` true and the updated `vote_count`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "409": { $ref: "#/components/responses/VotingClosed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      summary: Remove your vote from a proposal
+      description: |
+        Any member, on a proposal in `reading_proposal`. Removing a vote you do
+        not have changes nothing, so retrying is safe. The proposer may remove
+        their own vote; the count can reach 0 and the proposal stays open. No
+        request body is read.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProposalID"
+      responses:
+        "200":
+          description: The proposal, with `voted` false and the updated `vote_count`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "409": { $ref: "#/components/responses/VotingClosed" }
         "500": { $ref: "#/components/responses/Internal" }
 
 components:
@@ -366,6 +413,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     ProposalNotFound:
       description: "No proposal has this id. Error code: `not_found`, message `proposal not found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    VotingClosed:
+      description: "The proposal is no longer `reading_proposal`; its votes are frozen. Error code: `voting_closed`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -507,7 +559,7 @@ components:
 
     Proposal:
       type: object
-      required: [id, book_id, proposed_by, status, pitch, created_at]
+      required: [id, book_id, proposed_by, status, pitch, created_at, vote_count, voted]
       properties:
         id: { type: string, examples: ["5"] }
         book_id: { type: string, examples: ["12"] }
@@ -528,3 +580,14 @@ components:
           description: The proposer's pitch, or `null` when none was given. Member-entered plain text; render as text, never as HTML.
           examples: [A novel you can read in any order.]
         created_at: { type: string, format: date-time, examples: ["2026-11-26T18:00:00Z"] }
+        vote_count:
+          type: integer
+          minimum: 0
+          description: |
+            Votes from members who are not removed. A JSON number, unlike ids.
+            Frozen once the proposal leaves `reading_proposal`.
+          examples: [4]
+        voted:
+          type: boolean
+          description: Whether the caller has voted for this proposal.
+          examples: [true]

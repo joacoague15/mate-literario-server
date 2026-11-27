@@ -66,6 +66,7 @@ func TestCreateRoute(t *testing.T) {
 			wantBody: []string{
 				`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7"`, `"status":"reading_proposal"`,
 				`"pitch":"Read it in any order."`, `"created_at":"2026-11-26T18:00:00Z"`,
+				`"vote_count":1`, `"voted":true`,
 			},
 		},
 		{name: "empty object", body: `{}`, wantStatus: http.StatusCreated, wantBody: []string{`"pitch":null`}},
@@ -119,8 +120,10 @@ func TestCreateRouteDuplicate(t *testing.T) {
 	if again.Code != http.StatusOK {
 		t.Fatalf("duplicate status = %d, want 200", again.Code)
 	}
-	if again.Body.String() != first.Body.String() {
-		t.Errorf("duplicate body = %s, want the existing proposal %s", again.Body.String(), first.Body.String())
+	// The existing proposal unchanged, except that the duplicate counts as a vote.
+	want := strings.Replace(first.Body.String(), `"vote_count":1`, `"vote_count":2`, 1)
+	if !strings.Contains(first.Body.String(), `"vote_count":1,"voted":true`) || again.Body.String() != want {
+		t.Errorf("duplicate body = %s, want %s", again.Body.String(), want)
 	}
 }
 
@@ -135,7 +138,7 @@ func TestGetRoute(t *testing.T) {
 	if ok.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", ok.Code)
 	}
-	for _, s := range []string{`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7"`, `"status":"reading_proposal"`, `"pitch":"First pitch"`} {
+	for _, s := range []string{`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7"`, `"status":"reading_proposal"`, `"pitch":"First pitch"`, `"vote_count":1`, `"voted":false`} {
 		if !strings.Contains(ok.Body.String(), s) {
 			t.Errorf("body = %s, want it to contain %s", ok.Body.String(), s)
 		}
@@ -154,6 +157,64 @@ func TestGetRoute(t *testing.T) {
 	}
 }
 
+func TestVoteRoutes(t *testing.T) {
+	store := newFakeStore(12, 13)
+	svc := NewService(store)
+	ctx := context.Background()
+	if _, _, err := svc.Create(ctx, 7, 12, ""); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	closed, _, err := svc.Create(ctx, 7, 13, "")
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	store.setStatus(closed.ID, "currently_reading")
+	mux := newTestMux(t, store, withCaller(9))
+
+	steps := []struct {
+		method   string
+		wantBody string
+	}{
+		{"PUT", `"vote_count":2,"voted":true`},
+		{"PUT", `"vote_count":2,"voted":true`},
+		{"DELETE", `"vote_count":1,"voted":false`},
+		{"DELETE", `"vote_count":1,"voted":false`},
+	}
+	for i, st := range steps {
+		w := serve(mux, st.method, "/v1/proposals/1/vote", "")
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), st.wantBody) || !strings.Contains(w.Body.String(), `"id":"1"`) {
+			t.Errorf("step %d: %s = %d %s, want 200 with %s", i, st.method, w.Code, w.Body.String(), st.wantBody)
+		}
+	}
+
+	for _, method := range []string{"PUT", "DELETE"} {
+		t.Run(method+" closed", func(t *testing.T) {
+			w := serve(mux, method, "/v1/proposals/2/vote", "")
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"voting_closed","message":"voting is closed for this proposal"`) {
+				t.Errorf("status = %d %s, want 409 voting_closed", w.Code, w.Body.String())
+			}
+		})
+		t.Run(method+" unknown", func(t *testing.T) {
+			w := serve(mux, method, "/v1/proposals/3/vote", "")
+			if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), proposalNotFound) {
+				t.Errorf("status = %d %s, want 404 proposal not found", w.Code, w.Body.String())
+			}
+		})
+		for _, id := range []string{"0", "-1", "abc", "99999999999999999999"} {
+			t.Run(method+" bad id "+id, func(t *testing.T) {
+				before := store.calls
+				w := serve(mux, method, "/v1/proposals/"+id+"/vote", "")
+				if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), proposalNotFound) {
+					t.Errorf("status = %d %s, want 404 proposal not found", w.Code, w.Body.String())
+				}
+				if store.calls != before {
+					t.Errorf("store called for an invalid id")
+				}
+			})
+		}
+	}
+}
+
 func TestRoutesStoreError(t *testing.T) {
 	store := newFakeStore(12)
 	store.err = context.DeadlineExceeded
@@ -162,6 +223,8 @@ func TestRoutesStoreError(t *testing.T) {
 	for _, req := range []struct{ method, path, body string }{
 		{"POST", "/v1/books/12/proposals", `{}`},
 		{"GET", "/v1/proposals/1", ""},
+		{"PUT", "/v1/proposals/1/vote", ""},
+		{"DELETE", "/v1/proposals/1/vote", ""},
 	} {
 		w := serve(mux, req.method, req.path, req.body)
 		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), `"code":"internal"`) {
@@ -177,6 +240,8 @@ func TestRoutesWithoutIdentity(t *testing.T) {
 	for _, req := range []struct{ method, path, body string }{
 		{"POST", "/v1/books/12/proposals", `{}`},
 		{"GET", "/v1/proposals/1", ""},
+		{"PUT", "/v1/proposals/1/vote", ""},
+		{"DELETE", "/v1/proposals/1/vote", ""},
 	} {
 		w := serve(mux, req.method, req.path, req.body)
 		if w.Code != http.StatusInternalServerError {

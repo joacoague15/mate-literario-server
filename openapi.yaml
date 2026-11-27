@@ -250,6 +250,10 @@ paths:
         the pitch sent is still validated but then discarded. Retrying the
         same request is safe. A book the club already read can be proposed
         again. Add the book first with `POST /v1/books`.
+
+        A new proposal (`201`) earns the proposer 2 XP, recorded once per
+        proposal together with the proposal itself. A `200` duplicate earns
+        nothing.
       security:
         - bearerAuth: []
       parameters:

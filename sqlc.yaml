@@ -33,3 +33,14 @@ sql:
         overrides:
           - db_type: timestamptz
             go_type: time.Time
+  - engine: postgresql
+    schema: internal/database/migrations
+    queries: internal/xp/queries.sql
+    gen:
+      go:
+        package: xpdb
+        out: internal/xp/xpdb
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time

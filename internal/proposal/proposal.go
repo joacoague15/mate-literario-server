@@ -42,9 +42,10 @@ type Proposal struct {
 
 // Store persists proposals.
 type Store interface {
-	// FindOrCreate inserts an open proposal for bookID, or returns the book's
-	// existing open proposal. created reports an insert. It returns
-	// ErrBookNotFound when bookID has no book.
+	// FindOrCreate inserts an open proposal for bookID together with the
+	// proposer's XP award, or returns the book's existing open proposal and
+	// awards nothing. created reports an insert. It returns ErrBookNotFound
+	// when bookID has no book.
 	FindOrCreate(ctx context.Context, bookID, proposedBy int64, pitch *string) (p Proposal, created bool, err error)
 	// Get returns ErrNotFound for an unknown id.
 	Get(ctx context.Context, id int64) (Proposal, error)

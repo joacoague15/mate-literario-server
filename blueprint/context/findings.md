@@ -232,7 +232,14 @@ middleware or the server (a request-scoped `context.WithTimeout` with
 `defer cancel()`) so every store is covered, rather than a third per-package
 constant. Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-26 by /audit (scope: current, Feature 4): still open;
-store.go:37, :53, :65 unchanged at e25bdfb.
+store.go:37, :53, :65 unchanged at e25bdfb. Re-examined 2026-11-27 by /audit
+independent (scope: current, Feature 5, target 96cf652): still open. Line
+references moved: `FindOrCreate` now runs `Begin` (store.go:41),
+`CreateProposalIfAbsent` (:49), `xp.Award` (:57), `GetOpenProposalForBook`
+(:75) and `Commit` (:87) inside one transaction on the bare request context;
+`Get` is at :102. The transaction also holds the `proposals_one_open_per_book`
+index entry until commit, so a stalled database now also blocks a concurrent
+proposal for the same book. The suggested fix is unchanged.
 
 ### F-14 [P3] open - Proposal store has no end-to-end evidence through PgStore
 
@@ -256,4 +263,56 @@ for the book catalog.
 201 for member A, 200 with the same body for member B, 404 for an unknown book.
 Record the result here, then close. No code change. Current requirement lost:
 None.
+**Resolution:** Re-examined 2026-11-27 by /audit independent (scope: current,
+Feature 5, target 96cf652): still open, and wider. `FindOrCreate`
+(store.go:40-91) now also owns the transaction, the proposer's XP award, and
+the rollback on award failure. Feature 5's spec records hand-run SQL on a
+throwaway `postgres:17`, which proves the statements, the
+partial-index no-op, and the append-only trigger, but not the Go
+transaction. The live smoke test was not run. Closing this now also requires
+the Feature 5 Try-it-now check: exactly one `proposal_created` row with 2
+points in `xp_events` after a 201 followed by a 200.
+
+### F-15 [P3] open - Award's rows-to-awarded mapping has no unit test
+
+**File:** internal/xp/xp.go:59
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
+**Why it matters:** `xp_test.go` covers only the zero-points guard. The rest of
+`Award` has no test: the `rows == 1` mapping that decides `awarded`
+(xp.go:59), which `FindOrCreate` treats as a bug when it returns false
+(store.go:67), and the wrapping of a database error (xp.go:57). The spec says
+the SQL and the transaction need a database, but this boundary mapping does
+not. `Award` calls only `Exec` on the `pgx.Tx` it receives (through
+`xpdb.New(tx)`). So a regression such as `rows > 0` mistyped as `rows == 0`
+would turn every new proposal into a `500` and still pass
+`go test ./...`. coding-standards.md (Core rules) puts boundary mapping in the
+test scope. Low impact: the code is correct by inspection.
+**Suggested fix:** In `xp_test.go`, add a small fake that embeds `pgx.Tx` and
+overrides only `Exec`. Return `pgconn.NewCommandTag("INSERT 0 1")`, then
+`"INSERT 0 0"`, then an error. Make it table-driven: `awarded == true`,
+`awarded == false` with no error, and a wrapped error that `errors.Is`
+matches. No new dependency and no database. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-27 by /audit (scope: current, Feature 5): still open;
+confirmed xp_test.go has only TestAwardRejectsZeroPoints.
+
+### F-16 [P3] open - A member can earn proposal XP repeatedly by adding new books
+
+**File:** internal/proposal/store.go:56
+**Found:** 2026-11-27 by /audit (scope: current; lens: security)
+**Why it matters:** Any authenticated member can `POST /v1/books` (feature 3,
+any member adds books) and then propose each new book, earning 2 XP per
+proposal (`xp.ProposalCreatedPoints`). The one-award-per-source index stops
+repeat payouts for one proposal, but nothing limits awards across many new
+books. The spec's Data / contracts line "it cannot be farmed"
+(current-feature.md:224-226) covers only re-proposing the same already-read
+book, so it reads broader than the behavior. Impact is nil today: nothing
+displays XP until Feature 11, it is one friends' club, and admins can remove
+members. It matters once levels are visible. Raised as a product question by
+the feature 5 independent review (Remaining risk).
+**Suggested fix:** A user decision, not an automatic repair. Either accept it
+for a small trusted club (record the reason here), or decide a rule in
+Feature 11's spec before levels ship (for example, award proposal XP only when
+a proposal is picked, or cap proposal awards per member per period). Do not
+change feature 5's shipped behavior without that decision. Current
+requirement lost: None.
 **Resolution:**

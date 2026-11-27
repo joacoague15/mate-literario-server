@@ -260,6 +260,14 @@ target b36b90a): still open, as described above. Current line references:
 `FindOrCreate` begins at store.go:42 and commits at :96, `Get` queries at
 :111, and `setVote` begins at :142 and commits at :166, all on the bare
 request context.
+Re-examined 2026-11-27 by /audit independent (scope: current, Feature 7,
+target 7c437c1): still open. `FindOrCreate` now begins at store.go:45, runs
+its insert-then-lookup loop (up to three attempts) at :57-79, and commits at
+:112; `setVote` begins at :158. All still use the bare request context. The
+status `UPDATE` this entry anticipated now exists (`internal/reading`), so a
+stalled vote or duplicate-proposal transaction now blocks an admin's pick of
+that proposal, and the reverse. See F-18 for the same drift in the new
+package.
 
 ### F-14 [P3] open - Proposal store has no end-to-end evidence through PgStore
 
@@ -373,4 +381,103 @@ tested (`TestCreateDuplicateKeepsOriginal`, `TestCreateRouteDuplicate`).
 **Suggested fix:** Reword the comment, for example "or returns the book's
 existing open proposal with callerID's vote added (created false)". No
 behavior change. Current requirement lost: None.
+**Resolution:**
+
+### F-18 [P3] open - Reading store database calls run without a deadline
+
+**File:** internal/reading/store.go:38
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound database
+call has a timeout. The new `PgStore` runs `StartFromProposal` (store.go:38),
+`StartFromBook` (:71), `Finish` (:159) and `Get` (:199) on the bare request
+context. The three write paths hold a `FOR UPDATE` lock on a proposal row
+(queries.sql:28, :36, :43) and, after the status update, the single
+`proposals_one_currently_reading` index entry until commit. A stalled database
+therefore holds a pool connection, blocks every vote on that proposal, and
+blocks any other admin's start, until the client disconnects. This is the same
+drift as open findings F-04, F-11 and F-13, repeated in a fourth package. Low
+impact at the project's scale; nothing is reachable without a stalled
+database.
+**Suggested fix:** Fix together with F-04, F-11 and F-13, preferably once in
+shared middleware or the server (a request-scoped `context.WithTimeout` with
+`defer cancel()`), so every store is covered. Current requirement lost: None.
+**Resolution:**
+
+### F-19 [P3] open - Reading store's lock and race paths have no automated or independent evidence
+
+**File:** internal/reading/store.go:37
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The feature's core rules live in SQL and `PgStore`: the
+row locks, the `23505` / `proposals_one_currently_reading` mapping to
+`reading_in_progress` (store.go:225), and the two-table transactions. Unit
+tests use a hand-written fake, as the spec allows. The only evidence is the
+builder's sequential live check recorded in the spec (Build evidence), which
+covers every status branch and the unique-index mapping once (step 4), but no
+concurrent request. Not observed by anyone: two starts racing, a start racing
+a vote (`FOR UPDATE` against `FOR SHARE`), a start racing a finish, and the
+`FindOrCreate` retry in `internal/proposal/store.go:57-79`, which needs a pick
+to land between its two statements. The independent reviewer did not start
+Docker or a database. By inspection no defect was found: each transaction
+locks at most one proposal row before writing, every unique-violation path
+returns without running another statement in the aborted transaction, and no
+lock cycle exists against the vote or `FindOrCreate` paths. Same gap class as
+F-10 and F-14.
+**Suggested fix:** No code change required now. When integration tests are
+opted in (coding-standards.md, Testing in Go), add cases against a real
+Postgres for: two concurrent picks of different proposals (one `201`, one
+`409`), a pick during an open vote transaction, and a duplicate proposal
+racing a pick (still `201` or `200`, never `500`). Until then, record any
+manual two-session psql run of those interleavings here. Current requirement
+lost: None.
+**Resolution:**
+
+### F-20 [P3] open - openapi.yaml does not state that invalid JSON is answered before the admin check
+
+**File:** openapi.yaml:348
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: quality)
+**Why it matters:** The spec's In scope says the `403` check "comes before
+body validation results are returned". The handlers decode the body first
+(handler.go:63 for start, :96 for finish), so a non-admin who sends malformed
+JSON, an unknown field, or an id as a JSON number gets `400 invalid_json`,
+not `403`. `PUT /v1/readings/{id}/finished` also answers a malformed path id
+with `404` before the admin check (handler.go:90). The spec's Build evidence
+records the first deviation and says both clarifications are "documented in
+`openapi.yaml`", but only the JSON-number rule is there (openapi.yaml:370).
+Neither operation's description nor the shared `Forbidden` response says a
+non-admin can get `400` or `404` instead of `403`. Nothing is exposed: the
+`400` and `404` reveal no data and no write happens. It is documentation
+drift between the spec's claim and the contract file.
+**Suggested fix:** Add one sentence to both operation descriptions, for
+example "A body that is not valid JSON is answered with `400` before the
+admin check; a non-admin with a well-formed request always gets `403`." Or
+correct the spec's Build evidence line. No behavior change. Current
+requirement lost: None.
+**Resolution:**
+
+### F-21 [P3] open - Finish route's missing-identity branch has no handler test
+
+**File:** internal/reading/handler.go:85
+**Found:** 2026-11-27 by /audit (scope: current; lens: tests)
+**Why it matters:** `start` and `finish` each answer `500 internal` when the
+auth middleware set no identity. `TestStartRouteWithoutIdentity`
+(handler_test.go:129) covers `start` only. If the `finish` guard were removed
+or reordered, the service would receive a zero `Identity` and answer `403`,
+and no test would notice. The branch is unreachable while `RequireAuth` works,
+so this is a small coverage gap, the same class as F-08.
+**Suggested fix:** Add one case that serves
+`PUT /v1/readings/4/finished` through the existing `passThrough` middleware
+and expects `500` with code `internal`. Current requirement lost: None.
+**Resolution:**
+
+### F-22 [P3] open - Proposal fake store comment still says Feature 7 is in the future
+
+**File:** internal/proposal/proposal_test.go:51
+**Found:** 2026-11-27 by /audit (scope: current; lens: quality)
+**Why it matters:** The comment on `setStatus` reads "moves a proposal to
+status, as Feature 7 will". Feature 7 now does this in
+`internal/reading/store.go`, so the comment points a reader at work that is
+already built. Feature 7 replaced the matching "revisit in Feature 7" comment
+in `internal/proposal/store.go` but missed this one. Comment drift only.
+**Suggested fix:** Reword to "moves a proposal to status, as picking or
+finishing a reading does". Current requirement lost: None.
 **Resolution:**

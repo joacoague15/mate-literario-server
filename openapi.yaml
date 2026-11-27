@@ -345,6 +345,116 @@ paths:
         "409": { $ref: "#/components/responses/VotingClosed" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/readings:
+    post:
+      summary: Start the club reading a book
+      description: |
+        Admins only. Send exactly one of `proposal_id` (pick an open proposal)
+        or `book_id` (add a catalog book directly). The club reads one book at
+        a time, so this fails with `409` `reading_in_progress` while another
+        reading is in progress.
+
+        Picking moves the proposal from `reading_proposal` to
+        `currently_reading` and creates its reading together. Its votes are
+        frozen from then on. Other open proposals are not touched.
+
+        With `book_id`, the book's open proposal is picked when it has one,
+        keeping its proposer, pitch, and votes. Otherwise a proposal is created
+        for the reading with the admin as `proposed_by`, no pitch, no vote, and
+        no XP. Add the book first with `POST /v1/books`.
+
+        Retrying is safe: starting the reading that is already in progress
+        returns it with `200`, and the dates sent are ignored. Two identical
+        requests sent at the same moment may instead get one `201` and one
+        `409`. Dates can only be set here and when finishing. An id sent as a
+        JSON number instead of a string is rejected with `400`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StartReadingRequest" }
+      responses:
+        "201":
+          description: Reading started; its `status` is `currently_reading` and `created_by` is the caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reading" }
+        "200":
+          description: That proposal or book was already the current reading; it is returned unchanged.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reading" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: "No proposal or book has the id sent. Error code: `not_found`, message `proposal not found` or `book not found`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            Error code `reading_in_progress`: the club is reading another book.
+            Error code `proposal_not_open`: the proposal sent has already been
+            read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/readings/{id}:
+    get:
+      summary: View a reading
+      description: Any member. Returns the reading whether it is in progress or finished.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReadingID"
+      responses:
+        "200":
+          description: The reading.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reading" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ReadingNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/readings/{id}/finished:
+    put:
+      summary: Mark a reading as read
+      description: |
+        Admins only. Moves the reading from `currently_reading` to
+        `already_read`, after which a new reading can start. `ends_on` is
+        stored when sent; otherwise the stored value is kept. Finishing a
+        finished reading changes nothing and returns it as it is (an `ends_on`
+        sent then is ignored), so retrying is safe. A finished reading cannot
+        be reopened.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReadingID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FinishReadingRequest" }
+      responses:
+        "200":
+          description: The reading, with `status` `already_read`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Reading" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ReadingNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -374,6 +484,12 @@ components:
       required: true
       description: The proposal's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["5"] }
+    ReadingID:
+      name: id
+      in: path
+      required: true
+      description: The reading's id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["2"] }
 
   responses:
     InvalidJSON:
@@ -413,6 +529,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     ProposalNotFound:
       description: "No proposal has this id. Error code: `not_found`, message `proposal not found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ReadingNotFound:
+      description: "No reading has this id. Error code: `not_found`, message `reading not found`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -591,3 +712,71 @@ components:
           type: boolean
           description: Whether the caller has voted for this proposal.
           examples: [true]
+
+    StartReadingRequest:
+      type: object
+      additionalProperties: false
+      description: Exactly one of `proposal_id` and `book_id` is required.
+      properties:
+        proposal_id:
+          type: string
+          description: Id of an open proposal to pick. A JSON string, like every id.
+          examples: ["5"]
+        book_id:
+          type: string
+          description: Id of a catalog book to start reading directly.
+          examples: ["12"]
+        starts_on:
+          type: [string, "null"]
+          format: date
+          description: Optional first day of the reading, `YYYY-MM-DD`.
+          examples: ["2026-12-01"]
+        ends_on:
+          type: [string, "null"]
+          format: date
+          description: Optional last day of the reading, `YYYY-MM-DD`; not before `starts_on`.
+          examples: ["2026-12-31"]
+
+    FinishReadingRequest:
+      type: object
+      additionalProperties: false
+      description: "`{}` is a valid body: `ends_on` is optional."
+      properties:
+        ends_on:
+          type: [string, "null"]
+          format: date
+          description: |
+            Last day of the reading, `YYYY-MM-DD`; not before the reading's
+            `starts_on`. Missing or `null` keeps the stored value.
+          examples: ["2026-12-20"]
+
+    Reading:
+      type: object
+      required: [id, proposal_id, book_id, status, starts_on, ends_on, created_by, created_at]
+      properties:
+        id: { type: string, examples: ["2"] }
+        proposal_id:
+          type: string
+          description: Id of the proposal this reading came from. Each proposal has at most one reading.
+          examples: ["5"]
+        book_id: { type: string, examples: ["12"] }
+        status:
+          type: string
+          enum: [currently_reading, already_read]
+          description: The status of the reading's proposal; a reading has none of its own.
+          examples: [currently_reading]
+        starts_on:
+          type: [string, "null"]
+          format: date
+          description: First day of the reading, or `null` when not set.
+          examples: ["2026-12-01"]
+        ends_on:
+          type: [string, "null"]
+          format: date
+          description: Last day of the reading, or `null` when not set. Never before `starts_on`.
+          examples: ["2026-12-31"]
+        created_by:
+          type: string
+          description: Id of the admin who started the reading (who may since have been removed).
+          examples: ["1"]
+        created_at: { type: string, format: date-time, examples: ["2026-11-27T18:00:00Z"] }

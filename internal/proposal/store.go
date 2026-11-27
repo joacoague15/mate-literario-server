@@ -19,6 +19,9 @@ const (
 	// proposalsBookFK is Postgres's default name for the inline
 	// "book_id ... references books (id)" in 00001_initial_schema.sql.
 	proposalsBookFK = "proposals_book_id_fkey"
+	// maxFindOrCreateAttempts bounds FindOrCreate's insert-then-lookup loop.
+	// Each extra attempt needs a pick to land between the two statements.
+	maxFindOrCreateAttempts = 3
 )
 
 // PgStore is the PostgreSQL Store, built on the sqlc queries.
@@ -47,12 +50,33 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 	defer tx.Rollback(ctx)
 
 	qtx := s.q.WithTx(tx)
-	row, err := qtx.CreateProposalIfAbsent(ctx, proposaldb.CreateProposalIfAbsentParams{
-		BookID:     bookID,
-		ProposedBy: proposedBy,
-		Pitch:      toText(pitch),
-	})
-	created := err == nil
+	var (
+		row     proposaldb.Proposal
+		created bool
+	)
+	for attempt := 1; ; attempt++ {
+		row, err = qtx.CreateProposalIfAbsent(ctx, proposaldb.CreateProposalIfAbsentParams{
+			BookID:     bookID,
+			ProposedBy: proposedBy,
+			Pitch:      toText(pitch),
+		})
+		created = err == nil
+		if !errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		// The lookup locks the open proposal (FOR SHARE) until commit, so it
+		// stays reading_proposal while the caller's vote is added below.
+		existing, lookupErr := qtx.GetOpenProposalForBook(ctx, bookID)
+		if lookupErr == nil {
+			row = existing
+			break
+		}
+		// No rows here means an admin picked the open proposal between the two
+		// statements, so the book has no open proposal any more: insert again.
+		if !errors.Is(lookupErr, pgx.ErrNoRows) || attempt == maxFindOrCreateAttempts {
+			return Proposal{}, false, fmt.Errorf("select open proposal: %w", lookupErr)
+		}
+	}
 	switch {
 	case created:
 		awarded, err := xp.Award(ctx, tx, xp.Event{
@@ -73,15 +97,7 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 	case isBookFKViolation(err):
 		return Proposal{}, false, ErrBookNotFound
 	case errors.Is(err, pgx.ErrNoRows):
-		// The lookup locks the open proposal (FOR SHARE) until commit, so it
-		// stays reading_proposal while the caller's vote is added below.
-		row, err = qtx.GetOpenProposalForBook(ctx, bookID)
-		if err != nil {
-			// No rows here means the open proposal left reading_proposal between
-			// the two statements. Nothing changes a proposal's status before
-			// Feature 7 (Club readings); revisit this there.
-			return Proposal{}, false, fmt.Errorf("select open proposal: %w", err)
-		}
+		// The loop found the book's existing open proposal; row holds it.
 	default:
 		return Proposal{}, false, fmt.Errorf("insert proposal: %w", err)
 	}

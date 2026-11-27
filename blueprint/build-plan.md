@@ -6,7 +6,7 @@
 - [x] 4. **Proposals** - members recommend a book; one live proposal per book
 - [x] 5. **XP ledger** - automatic points for a proposal, with no double awards
 - [x] 6. **Voting** - vote or unvote on proposals, with vote counts
-- [ ] 7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly
+- [x] 7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly
 - [ ] 8. **Library** - list books by status: proposed, currently reading, already read
 - [ ] 9. **Meetings** - admins create and edit meetings for the current book
 - [ ] 10. **Attendance** - admins confirm or un-confirm who came, with XP awarded and reversed

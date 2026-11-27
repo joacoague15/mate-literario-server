@@ -455,6 +455,45 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/library:
+    get:
+      summary: List the library by status
+      description: |
+        Any member. One entry per proposal in the given status, newest proposal
+        first: `reading_proposal` is the proposed shelf, `currently_reading` is
+        the book the club is reading now, `already_read` is the finished shelf.
+        A book proposed or read more than once has one entry per proposal, so
+        it can appear under more than one status and more than once under
+        `already_read`. Pass the previous page's `next_cursor` as `cursor` for
+        the next page.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [reading_proposal, currently_reading, already_read]
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque; use the `next_cursor` value from the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of library entries; `entries` is empty when the status has none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -780,3 +819,31 @@ components:
           description: Id of the admin who started the reading (who may since have been removed).
           examples: ["1"]
         created_at: { type: string, format: date-time, examples: ["2026-11-27T18:00:00Z"] }
+
+    LibraryEntry:
+      type: object
+      required: [book, proposal, reading]
+      properties:
+        book: { $ref: "#/components/schemas/Book" }
+        proposal: { $ref: "#/components/schemas/Proposal" }
+        reading:
+          description: |
+            The reading that came from the proposal, or `null` when it has none,
+            which is every `reading_proposal` entry. Its `status` equals the
+            proposal's.
+          oneOf:
+            - $ref: "#/components/schemas/Reading"
+            - type: "null"
+
+    LibraryPage:
+      type: object
+      required: [entries, next_cursor]
+      properties:
+        entries:
+          type: array
+          description: Always an array; empty when nothing has the status.
+          items: { $ref: "#/components/schemas/LibraryEntry" }
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` for the next page; `null` on the last page.
+          examples: ["5"]

@@ -8,7 +8,7 @@
 - [x] 6. **Voting** - vote or unvote on proposals, with vote counts
 - [x] 7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly
 - [x] 8. **Library** - list books by status: proposed, currently reading, already read
-- [ ] 9. **Meetings** - admins create and edit meetings for the current book
+- [x] 9. **Meetings** - admins create and edit meetings for the current book
 - [ ] 10. **Attendance** - admins confirm or un-confirm who came, with XP awarded and reversed
 - [ ] 11. **Profile** - a member's meetings attended, XP, and level
 - [ ] 12. **Comments** - add, edit, and delete your own comments on a book

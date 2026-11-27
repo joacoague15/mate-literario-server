@@ -494,6 +494,101 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/readings/{id}/meetings:
+    post:
+      summary: Create a meeting
+      description: |
+        Admins only. Adds a meeting to a reading that is in progress
+        (`currently_reading`). Every call creates a meeting, so sending the
+        same body twice creates two. A meeting cannot be deleted; fix a
+        mistake by editing it.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReadingID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeetingRequest" }
+      responses:
+        "201":
+          description: The new meeting.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meeting" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ReadingNotFound" }
+        "409": { $ref: "#/components/responses/ReadingFinished" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    get:
+      summary: List a reading's meetings
+      description: |
+        Any member. All meetings of the reading, earliest `scheduled_at` first,
+        whether the reading is in progress or finished. Not paginated.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReadingID"
+      responses:
+        "200":
+          description: The reading's meetings; `meetings` is empty when it has none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeetingList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ReadingNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/meetings/{id}:
+    get:
+      summary: View a meeting
+      description: Any member. Returns the meeting whether its reading is in progress or finished.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/MeetingID"
+      responses:
+        "200":
+          description: The meeting.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meeting" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/MeetingNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+    put:
+      summary: Edit a meeting
+      description: |
+        Admins only. Replaces the meeting's time and location while its reading
+        is in progress (`currently_reading`). The body is the whole new state:
+        leaving `location` out clears it. Repeating the same edit is safe.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/MeetingID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MeetingRequest" }
+      responses:
+        "200":
+          description: The meeting after the edit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Meeting" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/MeetingNotFound" }
+        "409": { $ref: "#/components/responses/ReadingFinished" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -529,6 +624,12 @@ components:
       required: true
       description: The reading's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["2"] }
+    MeetingID:
+      name: id
+      in: path
+      required: true
+      description: The meeting's id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["4"] }
 
   responses:
     InvalidJSON:
@@ -573,6 +674,16 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     ReadingNotFound:
       description: "No reading has this id. Error code: `not_found`, message `reading not found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    MeetingNotFound:
+      description: "No meeting has this id. Error code: `not_found`, message `meeting not found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ReadingFinished:
+      description: "The reading is `already_read`; its meetings can no longer be created or edited. Error code: `reading_finished`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -847,3 +958,57 @@ components:
           type: [string, "null"]
           description: Pass as `cursor` for the next page; `null` on the last page.
           examples: ["5"]
+
+    MeetingRequest:
+      type: object
+      additionalProperties: false
+      required: [scheduled_at]
+      properties:
+        scheduled_at:
+          type: string
+          format: date-time
+          description: |
+            When the meeting takes place: RFC 3339 with an offset or `Z`. The
+            instant is stored; the offset is not. Past times are accepted.
+          examples: ["2026-12-10T19:00:00-03:00"]
+        location:
+          type: [string, "null"]
+          description: |
+            Where the meeting takes place. Surrounding spaces are trimmed; at
+            most 200 characters, no NUL. Missing, `null`, empty, or
+            whitespace-only means no location. Admin-entered plain text: a UI
+            must render it as text, never as HTML.
+          examples: [Café Tortoni]
+
+    Meeting:
+      type: object
+      required: [id, reading_id, scheduled_at, location, created_by, created_at]
+      properties:
+        id: { type: string, examples: ["4"] }
+        reading_id:
+          type: string
+          description: Id of the reading the meeting belongs to.
+          examples: ["2"]
+        scheduled_at:
+          type: string
+          format: date-time
+          description: When the meeting takes place, in UTC.
+          examples: ["2026-12-10T22:00:00Z"]
+        location:
+          type: [string, "null"]
+          description: Where the meeting takes place, or `null` when not set. Admin-entered plain text; render as text, never as HTML.
+          examples: [Café Tortoni]
+        created_by:
+          type: string
+          description: Id of the admin who created the meeting (who may since have been removed). An edit does not change it.
+          examples: ["1"]
+        created_at: { type: string, format: date-time, examples: ["2026-11-27T18:00:00Z"] }
+
+    MeetingList:
+      type: object
+      required: [meetings]
+      properties:
+        meetings:
+          type: array
+          description: Always an array; ordered by `scheduled_at`, then id.
+          items: { $ref: "#/components/schemas/Meeting" }

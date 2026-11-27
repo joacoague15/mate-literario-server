@@ -481,3 +481,74 @@ in `internal/proposal/store.go` but missed this one. Comment drift only.
 **Suggested fix:** Reword to "moves a proposal to status, as picking or
 finishing a reading does". Current requirement lost: None.
 **Resolution:**
+
+### F-23 [P3] open - Meeting store database calls run without a deadline
+
+**File:** internal/meeting/store.go:31
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound database
+call has a timeout. The new `PgStore` runs `Create` (store.go:31), `Update`
+(:67), `Get` (:101) and `List` (:114, :121) on the bare request context. The
+two write paths hold a `FOR SHARE` lock on the reading's proposal row
+(queries.sql:9, :18) until commit, so a stalled database holds a pool
+connection and blocks an admin's finish of that reading (`FOR UPDATE`,
+internal/reading/queries.sql:28) until the client disconnects. This is the
+same drift as open findings F-04, F-11, F-13 and F-18, repeated in a fifth
+package. Low impact at the project's scale; nothing is reachable without a
+stalled database.
+**Suggested fix:** Fix together with F-04, F-11, F-13 and F-18, preferably once
+in shared middleware or the server (a request-scoped `context.WithTimeout`
+with `defer cancel()`), so every store is covered. Current requirement lost:
+None.
+**Resolution:**
+
+### F-24 [P3] open - Meeting store's SQL, lock, and row mapping have no automated or recorded evidence
+
+**File:** internal/meeting/store.go:30
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The "only while the reading is in progress" rule is
+enforced in `PgStore` and SQL, not in the service: the `for share of p` status
+read (queries.sql:5-18), the `pgx.ErrNoRows` mapping to `ErrReadingNotFound` /
+`ErrNotFound` (store.go:40, :75, :102), the status comparison (store.go:46,
+:81), `ReadingExists` (store.go:114), and the `pgtype.Text` conversions
+(store.go:132-152). Unit tests use a hand-written fake whose reading states
+are Go constants (meeting_test.go:29-45), as the spec allows;
+`go test -cover ./internal/meeting/` reports 64.8% with `store.go`
+unexercised. The spec's Testing section defers the live run to `/check`, the
+spec records no such run, and this review request has Check not required. The
+independent reviewer did not start Docker or query a database. By inspection
+no defect was found: the queries match the schema and compile under sqlc, the
+generated SQL matches `queries.sql`, each write locks one proposal row before
+writing, and no lock cycle exists against `Finish` (which takes `FOR UPDATE`
+on the same row first and only then writes). Same gap class as F-10, F-14 and
+F-19.
+**Suggested fix:** No code change. Run the spec's `/check` sequence against
+`docker compose up --build` (create on the current reading -> 201, edit ->
+200, list, get, unknown reading -> 404, then finish the reading and see 409 on
+create and edit, with `location` omitted returning `null`) and record the
+result here, then close. Current requirement lost: None.
+**Resolution:**
+
+### F-25 [P3] open - A retried create leaves a duplicate meeting that can never be removed
+
+**File:** internal/meeting/handler.go:56
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: quality)
+**Why it matters:** coding-standards.md (HTTP API) says writes a client may
+retry must be idempotent. `POST /v1/readings/{id}/meetings` has no natural key
+and no `Idempotency-Key`, so a double submit or a retry after a lost response
+creates a second identical row (store.go:49; asserted by `TestCreateRoute`,
+handler_test.go:91). The spec states this on purpose and `openapi.yaml`
+documents it, so the code matches its contract. The consequence is larger
+here than for other creates because the same spec has no delete: the
+duplicate stays in every list of that reading permanently, can only be edited
+into something else while the reading is in progress, and Attendance
+(feature 10) will be able to point at it. Low impact: only admins can create
+meetings, in one small club.
+**Suggested fix:** A user decision, not an automatic repair. Either accept it
+(record the reason here), or decide a rule before feature 10 builds on these
+rows: for example an admin-only delete for a meeting with no attendance, or
+answering the existing meeting when the same reading already has one with the
+same `scheduled_at`. The second option changes shipped behavior ("two
+identical calls create two"). Current requirement lost: None for accepting or
+adding delete.
+**Resolution:**

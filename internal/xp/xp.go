@@ -37,6 +37,10 @@ const SourceAttendance = "attendance"
 // only new awards.
 const AttendanceConfirmedPoints = 10
 
+// XPPerLevel is how much XP each level takes. Levels are derived from a
+// member's total XP and never stored, so changing this re-levels everyone.
+const XPPerLevel = 15
+
 // Event is one award: who earns it, under which rule, for which source row,
 // and how many points.
 type Event struct {
@@ -89,4 +93,13 @@ func Reverse(ctx context.Context, tx pgx.Tx, e Event) (bool, error) {
 		return false, fmt.Errorf("insert xp reversal: %w", err)
 	}
 	return rows == 1, nil
+}
+
+// Level returns the level for a member's total XP: everyone starts at level
+// 1 and gains a level every XPPerLevel XP. A total below zero is level 1.
+func Level(totalXP int64) int64 {
+	if totalXP < 0 {
+		return 1
+	}
+	return 1 + totalXP/XPPerLevel
 }

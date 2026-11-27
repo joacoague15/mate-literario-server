@@ -667,3 +667,83 @@ fake that embeds `pgx.Tx` and overrides `Exec`, returning
 `true`, `false` with no error, and a wrapped error for both `Award` and
 `Reverse`. No new dependency. Current requirement lost: None.
 **Resolution:**
+
+### F-30 [P3] open - Profile store database call runs without a deadline
+
+**File:** internal/profile/store.go:26
+**Found:** 2026-11-27 by /audit (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound database
+call has a timeout. `PgStore.Get` runs `GetProfile` on the bare request
+context, like every other store in the project. `http.Server.WriteTimeout`
+does not cancel the handler context, so a stalled database holds the request
+and one pool connection until the client disconnects. The query takes no row
+locks, so it cannot block writers; impact is limited to the held connection.
+Same drift as F-04, F-11, F-13, F-18, F-23 and F-27.
+**Suggested fix:** Fix together with the other deadline findings, in one
+place (for example a per-request timeout applied where the handlers call the
+services), rather than store by store. Current requirement lost: None.
+**Resolution:** Still open. Re-examined 2026-11-27 by the independent review
+of 35fde1f: confirmed by reading `store.go` and `handler.go` (no
+`context.WithTimeout` on the path); P3 stands, matching the sibling stores.
+
+### F-31 [P3] open - Profile store has no automated evidence; the query was only run by hand
+
+**File:** internal/profile/store.go:26
+**Found:** 2026-11-27 by /audit (scope: current; lens: tests)
+**Why it matters:** The unit tests use a fake store, and
+`go test -cover ./internal/profile/` reports 78.8% with `store.go`
+unexercised, so the join to `user_xp`, the attendance count, the
+removed-member filter, and the `pgx.ErrNoRows` to `ErrNotFound` mapping have
+no automated test. Partial evidence exists: during `/implement` the builder
+ran the query text read-only in `psql` against the local Compose database. It
+returned active members with their XP totals (4, 2, 2, 0) and returned no row
+for a removed member and for an unknown id. `EXPLAIN` in this audit shows the
+`u.id` filter pushed into the `user_xp` view and index scans on `users_pkey`,
+`xp_events_user_idx` and `attendances_user_id_idx`. Not observed: a member
+with `meetings_attended` above 0 (every local member has none), the Go store
+through pgx, and the route over HTTP. Same gap class as F-14, F-19, F-24 and
+F-26; lower risk here because the feature only reads.
+**Suggested fix:** No code change for this feature. When the API is rebuilt
+locally, call `GET /v1/users/{id}/profile` for a member with a confirmed
+attendance and record the body here. Longer term, one opt-in integration test
+package behind a build tag would close this whole class. Current requirement
+lost: None.
+**Resolution:** Still open. Re-examined 2026-11-27 by the independent review
+of 35fde1f; P3 stands. Independent read-only evidence from the local Compose
+database (inside `begin transaction read only`): `EXPLAIN` of the query text
+gives the same plan shape (the id filter reaches the `user_xp` view; index
+scans on `users_pkey`, `xp_events_user_idx`, `attendances_user_id_idx`), and
+the join returns 0 rows for the 4 removed users. Still not observed: a member
+with `meetings_attended` above 0 (the local `attendances` table is empty), the
+Go store through pgx, and the route over HTTP. The API container running
+locally predates this feature (an unauthenticated request to the route got
+the catch-all 404, not the middleware's 401), so no HTTP evidence exists for
+the target commit.
+
+### F-32 [P3] open - No test registers all handlers on one mux, so a route conflict shows only at startup
+
+**File:** main.go:67
+**Found:** 2026-11-27 by /audit (scope: current; lens: tests)
+**Why it matters:** `http.ServeMux` panics at registration when two patterns
+conflict. Eight packages now register routes on the same mux (main.go:67-76),
+and three of them share the `/v1/users/`, `/v1/readings/` and `/v1/meetings/`
+prefixes across packages. Each package tests only its own routes. The new
+`TestRouteDoesNotConflictWithAccountRoutes` (internal/profile/handler_test.go)
+guards the profile route by copying the account patterns as string literals,
+so it will not notice if the account routes change. `main.go` has no test and
+`internal/server` has none either (F-07), so a conflict introduced by a later
+feature would pass Verify and crash the binary when it starts. No conflict
+exists today: the current patterns were checked by reading and the copied
+set registers cleanly.
+**Suggested fix:** Move the `register` closure in `main.go` into a small
+function that takes the handlers, and add one test that calls every real
+`Register` on one `http.NewServeMux()` with stub services. That replaces the
+copied-pattern test. It touches `main.go` wiring, so do it as its own small
+fix rather than inside this feature. Current requirement lost: None.
+**Resolution:** Still open. Re-examined 2026-11-27 by the independent review
+of 35fde1f; P3 stands. Every `mux.Handle`/`HandleFunc` pattern in the tree was
+listed and read: `GET /v1/users/{id}/profile` is the only `GET` pattern under
+`/v1/users/{id}/...`, the other `/v1/users/{id}` patterns use `PUT` or
+`DELETE`, and the catch-all `/` is strictly more general, so no conflict or
+shadowing exists at the target. The real combined registration was not
+executed (the binary was not started).

@@ -23,3 +23,24 @@ func TestAwardRejectsZeroPoints(t *testing.T) {
 		t.Error("Award() awarded = true for zero points, want false")
 	}
 }
+
+func TestLevel(t *testing.T) {
+	tests := []struct {
+		totalXP int64
+		want    int64
+	}{
+		{totalXP: 0, want: 1},
+		{totalXP: 14, want: 1},
+		{totalXP: 15, want: 2},
+		{totalXP: 29, want: 2},
+		{totalXP: 30, want: 3},
+		{totalXP: 150, want: 11},
+		{totalXP: -5, want: 1},
+	}
+
+	for _, tt := range tests {
+		if got := Level(tt.totalXP); got != tt.want {
+			t.Errorf("Level(%d) = %d, want %d", tt.totalXP, got, tt.want)
+		}
+	}
+}

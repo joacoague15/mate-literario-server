@@ -94,6 +94,33 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/users/{id}/profile:
+    get:
+      summary: View a member's profile
+      description: |
+        Any member can view any active member's profile, including their own.
+        It shows the display name, how many meetings the member was confirmed
+        at, their total XP, and their level. The email is never returned.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UserID"
+      responses:
+        "200":
+          description: The member's profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: |
+            No active member has this id (removed members count as missing).
+            Error code: `not_found`, message `member not found`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/users/{id}:
     delete:
       summary: Remove a member
@@ -1127,3 +1154,31 @@ components:
           type: array
           description: Always an array; ordered by `user_id`.
           items: { $ref: "#/components/schemas/Attendance" }
+
+    Profile:
+      type: object
+      description: |
+        What the club shows about a member. `level` is derived from
+        `total_xp`: everyone starts at level 1 and gains a level every 15 XP
+        (`level = 1 + floor(total_xp / 15)`), with no maximum.
+      required: [user_id, display_name, meetings_attended, total_xp, level]
+      properties:
+        user_id: { type: string, examples: ["7"] }
+        display_name:
+          type: string
+          description: Member-entered plain text; render as text, never as HTML.
+          examples: [Ana]
+        meetings_attended:
+          type: integer
+          minimum: 0
+          description: Confirmed attendances. An un-confirmed attendance no longer counts.
+          examples: [3]
+        total_xp:
+          type: integer
+          minimum: 0
+          description: All XP awards minus reversals. A JSON number, unlike ids.
+          examples: [34]
+        level:
+          type: integer
+          minimum: 1
+          examples: [3]

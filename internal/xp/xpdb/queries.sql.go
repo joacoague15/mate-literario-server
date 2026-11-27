@@ -38,3 +38,38 @@ func (q *Queries) InsertAward(ctx context.Context, arg InsertAwardParams) (int64
 	}
 	return result.RowsAffected(), nil
 }
+
+const insertReversal = `-- name: InsertReversal :execrows
+insert into xp_events (user_id, rule_key, source_type, source_id, points, reverses_event_id)
+select e.user_id, e.rule_key, e.source_type, e.source_id, -e.points, e.id
+from xp_events e
+where e.user_id = $1
+  and e.rule_key = $2
+  and e.source_type = $3
+  and e.source_id = $4
+  and e.reverses_event_id is null
+on conflict (reverses_event_id) do nothing
+`
+
+type InsertReversalParams struct {
+	UserID     int64
+	RuleKey    string
+	SourceType string
+	SourceID   int64
+}
+
+// Writes the row that cancels an award: the same user, rule and source, the
+// award's points negated, pointing at the award. Affects no row when there is
+// no such award or it is already reversed (reverses_event_id is unique).
+func (q *Queries) InsertReversal(ctx context.Context, arg InsertReversalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertReversal,
+		arg.UserID,
+		arg.RuleKey,
+		arg.SourceType,
+		arg.SourceID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

@@ -589,6 +589,86 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/meetings/{id}/attendances:
+    get:
+      summary: List who attended a meeting
+      description: |
+        Any member. Every confirmed attendance of the meeting, ordered by
+        `user_id`. Not paginated.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/MeetingID"
+      responses:
+        "200":
+          description: The meeting's attendances; `attendances` is empty when nobody is confirmed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttendanceList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/MeetingNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/meetings/{id}/attendances/{user_id}:
+    put:
+      summary: Confirm a member attended
+      description: |
+        Admins only; no request body. Records that the member came to the
+        meeting and awards them 10 XP. Confirming a member who is already
+        confirmed changes nothing and returns the existing attendance (no
+        second award, and `confirmed_by` keeps the first admin), so retrying is
+        safe. An admin may confirm themselves. The meeting's time and its
+        reading's status are not checked.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/MeetingID"
+        - $ref: "#/components/parameters/MemberIDPath"
+      responses:
+        "200":
+          description: The attendance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Attendance" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: |
+            Error code `not_found`. Message `meeting not found`: no meeting has
+            this id. Message `member not found`: no active member has this
+            user id (a removed member counts as missing).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      summary: Un-confirm a member's attendance
+      description: |
+        Admins only; no request body. Deletes the attendance and reverses its
+        XP award. Un-confirming a member who is not confirmed changes nothing,
+        so retrying is safe; this also holds for a user id that names no
+        member. A removed member's attendance can be un-confirmed. Confirming
+        again later creates a new attendance with a new id and a new award.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/MeetingID"
+        - $ref: "#/components/parameters/MemberIDPath"
+      responses:
+        "204":
+          description: The member is not confirmed for this meeting (now, or already).
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: |
+            Error code `not_found`. Message `meeting not found`: no meeting has
+            this id. Message `member not found`: `user_id` is not a positive
+            integer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -630,6 +710,12 @@ components:
       required: true
       description: The meeting's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["4"] }
+    MemberIDPath:
+      name: user_id
+      in: path
+      required: true
+      description: The member's user id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["7"] }
 
   responses:
     InvalidJSON:
@@ -1012,3 +1098,32 @@ components:
           type: array
           description: Always an array; ordered by `scheduled_at`, then id.
           items: { $ref: "#/components/schemas/Meeting" }
+
+    Attendance:
+      type: object
+      description: An admin's confirmation that a member came to a meeting.
+      required: [id, meeting_id, user_id, confirmed_by, confirmed_at]
+      properties:
+        id:
+          type: string
+          description: Changes when an attendance is un-confirmed and confirmed again.
+          examples: ["42"]
+        meeting_id: { type: string, examples: ["4"] }
+        user_id:
+          type: string
+          description: Id of the member who attended (who may since have been removed).
+          examples: ["7"]
+        confirmed_by:
+          type: string
+          description: Id of the admin who confirmed the attendance (who may since have been removed).
+          examples: ["1"]
+        confirmed_at: { type: string, format: date-time, examples: ["2026-12-10T23:30:00Z"] }
+
+    AttendanceList:
+      type: object
+      required: [attendances]
+      properties:
+        attendances:
+          type: array
+          description: Always an array; ordered by `user_id`.
+          items: { $ref: "#/components/schemas/Attendance" }

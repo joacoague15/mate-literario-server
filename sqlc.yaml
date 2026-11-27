@@ -77,3 +77,14 @@ sql:
         overrides:
           - db_type: timestamptz
             go_type: time.Time
+  - engine: postgresql
+    schema: internal/database/migrations
+    queries: internal/attendance/queries.sql
+    gen:
+      go:
+        package: attendancedb
+        out: internal/attendance/attendancedb
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time

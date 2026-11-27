@@ -343,6 +343,10 @@ overrides only `Exec`. Return `pgconn.NewCommandTag("INSERT 0 1")`, then
 matches. No new dependency and no database. Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-27 by /audit (scope: current, Feature 5): still open;
 confirmed xp_test.go has only TestAwardRejectsZeroPoints.
+Re-examined 2026-11-27 by /audit independent (scope: current, Feature 10,
+target f721180): still open. `xp_test.go` is unchanged by Feature 10; the
+`rows == 1` mapping is now at xp.go:72. See F-29 for the same gap in the new
+`Reverse`.
 
 ### F-16 [P3] open - A member can earn proposal XP repeatedly by adding new books
 
@@ -551,4 +555,115 @@ answering the existing meeting when the same reading already has one with the
 same `scheduled_at`. The second option changes shipped behavior ("two
 identical calls create two"). Current requirement lost: None for accepting or
 adding delete.
+**Resolution:** Re-examined 2026-11-27 by /audit independent (scope: current,
+Feature 10, target f721180): still open; no user decision is recorded.
+Feature 10 now builds on these rows as its spec states (Open question 4):
+`PUT /v1/meetings/{id}/attendances/{user_id}` works on any existing meeting,
+so a member confirmed on both copies of a duplicated meeting holds two
+attendances and two 10 XP awards (internal/attendance/store.go:49-62). An
+admin can undo one with `DELETE`, which reverses its award.
+
+### F-26 [P2] open - The attendance transactions that award and reverse XP have never been executed against a database
+
+**File:** internal/attendance/store.go:29
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
+**Why it matters:** Everything that moves points in this feature lives in
+`PgStore.Confirm` (store.go:29-85), `PgStore.Unconfirm` (:90-128),
+`xp.Reverse` (internal/xp/xp.go:81) and the SQL behind them
+(`InsertReversal`, internal/xp/queries.sql:8; `CreateAttendanceIfAbsent`,
+`DeleteAttendance`, `LockMeeting`, internal/attendance/queries.sql). No test
+runs any of it: the unit tests use a fake store that, by its own comment,
+"does not model XP" (attendance_test.go:20-23), and
+`go test -cover ./internal/attendance/` reports 52.2% with `store.go`
+unexercised. The spec's Testing section says this part "is checked only by
+sqlc compiling the queries" and asks `/check` to run confirm, confirm again,
+un-confirm, un-confirm again, confirm again against `docker compose up
+--build` and read `xp_events` after each. The spec records no such run (it has
+no build-evidence section), this review request has Check not required, and
+the independent reviewer was not allowed to write to a database. So the
+`insert ... select ... on conflict (reverses_event_id) do nothing` arbiter
+inference, the negated points, the rollback of the delete when `Reverse`
+reports false, and the `pgx.ErrNoRows` fallbacks are verified by reading only.
+By inspection no defect was found: the award and the attendance insert share
+one transaction, as do the delete and the reversal; `Award` false and
+`Reverse` false both return before `Commit`, so the deferred rollback undoes
+the row change; the reversal row has a non-null `reverses_event_id`, so it
+never collides with `xp_events_one_award_per_source`; and
+`reverses_event_id` is a plain unique column, which the conflict target can
+infer. Same gap class as F-14, F-19 and F-24, rated higher because this is the
+first path that reverses ledger rows.
+**Suggested fix:** No code change. Before `/complete`, run the spec's sequence
+through the API against a local Postgres and record here the `xp_events` rows
+seen after each call: +10, nothing, -10 with `reverses_event_id` set to the
+award's id, nothing, then a new +10 for a new attendance id. Then close.
+Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-27 by /audit (scope: current; all lenses, builder session): still open. Partial evidence exists that the earlier review could not see: during `/implement` the builder ran the feature's SQL statements by hand in `psql` against the local Compose database, inside one transaction that was rolled back (`LockMeeting`, `ActiveUserExists`, `CreateAttendanceIfAbsent`, `InsertAward`, `DeleteAttendance`, `InsertReversal`). Observed: the award row +10; a second `CreateAttendanceIfAbsent` returned no row and `confirmed_by` kept its first value; the delete returned the attendance id; `InsertReversal` wrote -10 with `reverses_event_id` set to the award's id; a second `InsertReversal` wrote nothing; the two rows summed to 0; nothing remained after the rollback. That confirms the SQL and the `on conflict (reverses_event_id)` arbiter. It does not cover `PgStore` (transaction wiring, the `pgx.ErrNoRows` branches, the rollback when `Award` or `Reverse` reports false) or the HTTP routes, which have still never run against a database. The suggested API run remains the way to close this.
+
+### F-27 [P3] open - Attendance store database calls run without a deadline
+
+**File:** internal/attendance/store.go:30
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound database
+call has a timeout. The new `PgStore` runs `Confirm` (store.go:30), `Unconfirm`
+(:91) and `List` (:133, :140) on the bare request context. Both write paths
+hold a `FOR UPDATE` lock on the meeting row (queries.sql:7) until commit, so a
+stalled database holds a pool connection, blocks every other attendance change
+on that meeting, and blocks an admin's edit of that meeting (`UpdateMeeting`,
+internal/meeting/queries.sql:27) until the client disconnects. This is the
+same drift as open findings F-04, F-11, F-13, F-18 and F-23, repeated in a
+sixth package. Low impact at the project's scale; nothing is reachable without
+a stalled database.
+**Suggested fix:** Fix together with F-04, F-11, F-13, F-18 and F-23,
+preferably once in shared middleware or the server (a request-scoped
+`context.WithTimeout` with `defer cancel()`), so every store is covered.
+Current requirement lost: None.
+**Resolution:**
+
+### F-28 [P3] unverified - A confirm can deadlock with a concurrent admin change to the same member
+
+**File:** internal/attendance/store.go:49
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: performance)
+**Why it matters:** The attendance insert is the first statement in the
+codebase whose foreign keys reference two different `users` rows (`user_id`
+and `confirmed_by`). Postgres checks each with a `FOR KEY SHARE` row lock, the
+member first and then the confirming admin (constraint order in
+00001_initial_schema.sql:170-171). `account.ChangeMember` takes `FOR UPDATE`,
+which conflicts with `FOR KEY SHARE`, on every active admin and then on its
+target (internal/account/store.go:149-154). Constructed interleaving, with
+admin X confirming member M while another admin removes, promotes or demotes
+M: the member change locks the admins, including X; the confirm takes its key
+share on M and then waits for X; the member change then asks for M and waits
+for the confirm. Postgres aborts one side after `deadlock_timeout` (`40P01`)
+and that caller gets `500 internal`. Data stays correct: the aborted
+transaction rolls back whole, so no attendance exists without its award, and
+both requests are safe to retry. The meeting lock plays no part in the cycle.
+It needs two admin requests about the same member within milliseconds and was
+not reproduced; the lock order of the two foreign-key checks was derived from
+the schema, not observed. Related to F-09.
+**Suggested fix:** No change needed at this scale; a retry succeeds. If it is
+ever observed, either lock the two user rows in the same order as
+`ChangeMember` before the insert, or (better, together with F-09) change
+`LockActiveAdmins` and `GetActiveUserForUpdate` to `FOR NO KEY UPDATE`, which
+still serialises admin changes but does not conflict with foreign-key checks
+anywhere in the codebase. Current requirement lost: None.
+**Resolution:**
+
+### F-29 [P3] open - Reverse's rows-to-reversed mapping has no unit test
+
+**File:** internal/xp/xp.go:91
+**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
+**Why it matters:** `PgStore.Unconfirm` treats `Reverse` reporting false as a
+bug and rolls the delete back (internal/attendance/store.go:118-123). The
+`rows == 1` mapping that decides it (xp.go:91) and the error wrapping (:89)
+have no test: `xp_test.go` is unchanged by this feature, although the spec's
+Files / areas list names it, and `go test -cover ./internal/xp/` reports
+20.0%. A regression such as `rows == 0` would turn every un-confirm of a
+confirmed member into a `500` (leaving the attendance and its XP in place)
+and still pass `go test ./...`. This boundary mapping needs no database. Same
+class as F-15 for `Award`; correct by inspection.
+**Suggested fix:** Fix together with F-15: one table-driven test with a small
+fake that embeds `pgx.Tx` and overrides `Exec`, returning
+`pgconn.NewCommandTag("INSERT 0 1")`, `"INSERT 0 0"`, and an error, asserting
+`true`, `false` with no error, and a wrapped error for both `Award` and
+`Reverse`. No new dependency. Current requirement lost: None.
 **Resolution:**

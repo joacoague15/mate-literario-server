@@ -26,7 +26,7 @@ it) when `strings.ContainsRune(s, 0)`; in `LogIn`, return
 `ErrInvalidCredentials` for an email containing NUL, mirroring the existing
 over-72-byte password short-circuit. Add the two cases to the existing
 table-driven tests. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open. `validateSignUp` (service.go:198) and `LogIn` still accept NUL. The new `internal/book` package rejects NUL (book.go:92), so the bug class is now confined to `account`.
 
 ### F-04 [P3] open - Account database calls run without a deadline
 
@@ -46,7 +46,8 @@ once in the account handlers. Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open.
 File reference corrected from `store.go:244` (a diff line number) to
 `store.go:33`, the first store call; all five methods (store.go:32-113) use the
-bare request context.
+bare request context. Re-examined again 2026-11-26 by /audit (scope:
+full): still open; unchanged.
 
 ### F-06 [P3] open - Handler status mapping has no httptest coverage
 
@@ -63,7 +64,7 @@ checks. A wrong status, code string, or JSON field name would pass
 `Handler.Register` on a mux with the existing `fakeStore`: sign-up `201` (body
 fields), `400 invalid_json`, `422 validation_failed`, `409 email_taken`, login
 `401 invalid_credentials`, and logout `204`. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open. `handler_test.go` still covers only `RequireAuth` and the member routes; sign-up, login, and logout have no `httptest` case.
 
 ### F-07 [P3] open - internal/server has no tests for its status mapping
 
@@ -85,7 +86,7 @@ that calls `New(0, discardLogger, fakePinger, register)` and drives
 `Ping` returning an error), unknown path 404, a registered route that panics
 → 500 JSON with a non-empty `X-Request-Id`, and a client `X-Request-Id` that
 is not echoed back. No new dependency. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open. `internal/server` still has no test file.
 
 ### F-08 [P3] open - Member routes' 500 internal row has no handler test
 
@@ -104,7 +105,7 @@ by inspection.
 set) and add two `TestMemberRoutes` cases (list and one change route) that
 assert `500`, code `internal`, and that the body does not contain the injected
 error text. No new dependency. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open. `TestMemberRoutes` still has no store-failure case. The book package now has the equivalent test (`TestRoutesStoreError`), which can serve as the pattern.
 
 ### F-09 [P3] unverified - Admin lock and target lock are two statements, so lock order can invert
 
@@ -130,11 +131,11 @@ returned (re-checked) `is_admin` values, and the not-found case from the target
 row's absence. One lock pass in id order removes the inversion and the stale
 409. Keep `GetActiveUserForUpdate` only if the target's columns are still
 needed. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still unverified. `ChangeMember` still runs `LockActiveAdmins` and `GetActiveUserForUpdate` as two statements (store.go:149-155); not reproduced.
 
-### F-10 [P2] open - Book catalog has no recorded evidence for its SQL find-or-create path
+### F-10 [P3] open - Book catalog has no recorded evidence for its SQL find-or-create path
 
-**File:** blueprint/context/current-feature.md:168
+**File:** blueprint/history/features/03-book-catalog.md (the spec was archived by /complete; originally current-feature.md:168)
 **Found:** 2026-11-26 by /audit independent (scope: current; lens: tests)
 **Why it matters:** Step 4 is checked, but its Done-when says "Record whether
 this smoke test was run", and the spec records nothing either way. The spec's
@@ -153,7 +154,17 @@ mismatch would surface as a `500` on every duplicate add instead.
 surrounding spaces -> 200 with the same id, GET by id -> 200), then record in
 the spec whether it ran and its result. If Docker is unavailable, record that
 it was not run. No code change. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open, lowered
+P2 -> P3. Evidence now exists for the SQL itself: during /implement, the
+builder applied 00001_initial_schema.sql to a throwaway `postgres:17`
+container (the same image Compose uses) and ran the queries.sql statements
+by hand. The first insert returned the row, `RAYUELA` / `julio cortázar`
+returned 0 rows from the expression `on conflict` target, and the
+`GetBookByKey` predicate returned the original row. That run was by the
+builder, and it is recorded here, not in the archived spec. Still missing: an
+end-to-end HTTP run through `PgStore` (the `pgx.ErrNoRows` fallback, 201 then
+200 with the same id). Close after the Try-it-now steps in the archive are run
+and the result is recorded here.
 
 ### F-11 [P3] open - Book store database calls run without a deadline
 
@@ -171,4 +182,78 @@ not this one. Low impact at the project's scale.
 `context.WithTimeout` plus `defer cancel()` and one small constant, or bound
 the request once in shared middleware so both packages are covered. Current
 requirement lost: None.
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open; unchanged since the feature 3 merge.
+
+### F-12 [P3] open - Several foreign keys have no supporting index
+
+**File:** internal/database/migrations/00001_initial_schema.sql:61
+**Found:** 2026-11-26 by /audit (scope: full; lens: performance)
+**Why it matters:** coding-standards.md (Database) says "Index every foreign
+key". These have no index that leads with the referencing column:
+`books.created_by` (:61), `book_files.uploaded_by` (:76),
+`proposals.book_id` (:95; only the partial `proposals_one_open_per_book`
+and `unique (id, book_id)` touch it), `club_readings.created_by` (:143),
+`meetings.created_by` (:157), `attendances.confirmed_by` (:171),
+`comments.user_id` (:184), and `ratings.user_id` (:196; the PK leads with
+`book_id`). Today's impact is nil: users and books are never hard-deleted,
+so no parent-side FK check scans these tables, and the tables are tiny. It
+matters once a feature queries by one of these columns. The likely ones are
+proposals by book for Feature 4 or 8 (non-`reading_proposal` statuses get no
+index help) and a member's comments or ratings for Features 11-13. Migration
+00001 is already applied, so it cannot be edited.
+**Suggested fix:** Add a new goose migration with the indexes that a feature
+actually queries by, in the feature that first needs them. Start with
+`proposals (book_id)` in Feature 4. Indexes on audit-only columns
+(`created_by`, `uploaded_by`, `confirmed_by`) can wait or be accepted as
+drift, since no query reads them and their parents are never deleted. Current
+requirement lost: None.
+**Resolution:** Re-examined 2026-11-26 by /audit independent (scope: current,
+Feature 4): still open. Feature 4's only book-keyed query,
+`GetOpenProposalForBook` (internal/proposal/queries.sql:9), filters on
+`book_id = $1 and status = 'reading_proposal'`, which the partial unique index
+`proposals_one_open_per_book` serves, so deferring `proposals (book_id)` to
+Feature 8 as the spec decided adds no cost now.
+
+### F-13 [P3] open - Proposal store database calls run without a deadline
+
+**File:** internal/proposal/store.go:37
+**Found:** 2026-11-26 by /audit independent (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound database
+call has a timeout. The new `PgStore` runs `CreateProposalIfAbsent`
+(store.go:37), `GetOpenProposalForBook` (store.go:53), and `GetProposal`
+(store.go:65) on the bare request context. `http.Server.WriteTimeout` does not
+cancel the handler context, so a stalled database holds the request and a pool
+connection until the client disconnects. This is the same drift as open
+findings F-04 (account) and F-11 (book), now repeated in a third package. Low
+impact at the project's scale; no defect is reachable without a stalled
+database.
+**Suggested fix:** Fix together with F-04 and F-11, preferably once in shared
+middleware or the server (a request-scoped `context.WithTimeout` with
+`defer cancel()`) so every store is covered, rather than a third per-package
+constant. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-26 by /audit (scope: current, Feature 4): still open;
+store.go:37, :53, :65 unchanged at e25bdfb.
+
+### F-14 [P3] open - Proposal store has no end-to-end evidence through PgStore
+
+**File:** internal/proposal/store.go:36
+**Found:** 2026-11-26 by /audit (scope: current; lens: tests)
+**Why it matters:** The feature's core rules live in `PgStore.FindOrCreate`:
+the `pgx.ErrNoRows` -> `GetOpenProposalForBook` fallback that turns a
+duplicate into `200` with the same id (store.go:49-58), the `23503` /
+`proposals_book_id_fkey` mapping to `404 book not found` (store.go:46), and
+the `pgtype.Text` <-> `*string` conversions that make a blank pitch `null`
+(store.go:75-95). Unit tests exercise a hand-written fake whose dedup and
+book-existence logic is Go maps (proposal_test.go:12-56), not this code. The
+only evidence is the builder's hand-run SQL on a throwaway `postgres:17`,
+recorded in the spec's step 4, which proves the statements and the constraint
+name but not the Go mapping around them. The spec's live HTTP smoke test was
+not run. No defect is confirmed by inspection; a mismatch would surface as
+`500`s on duplicates or unknown books, not data loss. Same gap class as F-10
+for the book catalog.
+**Suggested fix:** Run the `## Try it now` steps from the /implement handoff
+(they will be archived with the feature) against `docker compose up --build`:
+201 for member A, 200 with the same body for member B, 404 for an unknown book.
+Record the result here, then close. No code change. Current requirement lost:
+None.
 **Resolution:**

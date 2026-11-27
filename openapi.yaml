@@ -240,6 +240,60 @@ paths:
         "404": { $ref: "#/components/responses/BookNotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/books/{id}/proposals:
+    post:
+      summary: Propose a book for the club to read
+      description: |
+        Any member. A book has at most one open proposal (`reading_proposal`).
+        If this book already has one, nothing is written and that proposal is
+        returned with `200`, keeping its original `proposed_by` and `pitch`;
+        the pitch sent is still validated but then discarded. Retrying the
+        same request is safe. A book the club already read can be proposed
+        again. Add the book first with `POST /v1/books`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProposalRequest" }
+      responses:
+        "201":
+          description: Proposal created in `reading_proposal`; `proposed_by` is the caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "200":
+          description: The book already had an open proposal; it is returned unchanged.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/proposals/{id}:
+    get:
+      summary: View a proposal
+      description: Any member. Returns the proposal in any status.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProposalID"
+      responses:
+        "200":
+          description: The proposal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -263,6 +317,12 @@ components:
       required: true
       description: The book's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["12"] }
+    ProposalID:
+      name: id
+      in: path
+      required: true
+      description: The proposal's id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["5"] }
 
   responses:
     InvalidJSON:
@@ -297,6 +357,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     BookNotFound:
       description: "No book has this id. Error code: `not_found`, message `book not found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ProposalNotFound:
+      description: "No proposal has this id. Error code: `not_found`, message `proposal not found`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -420,4 +485,42 @@ components:
           type: string
           description: Id of the member who added the book (who may since have been removed).
           examples: ["3"]
+        created_at: { type: string, format: date-time, examples: ["2026-11-26T18:00:00Z"] }
+
+    CreateProposalRequest:
+      type: object
+      additionalProperties: false
+      description: "`{}` is a valid body: the pitch is optional."
+      properties:
+        pitch:
+          type: [string, "null"]
+          description: |
+            Why the club should read the book. Surrounding spaces are trimmed; at
+            most 1000 characters, no NUL. Missing, `null`, empty, or whitespace-only
+            means no pitch. Member-entered plain text: a UI must render it as text,
+            never as HTML.
+          examples: [A novel you can read in any order.]
+
+    Proposal:
+      type: object
+      required: [id, book_id, proposed_by, status, pitch, created_at]
+      properties:
+        id: { type: string, examples: ["5"] }
+        book_id: { type: string, examples: ["12"] }
+        proposed_by:
+          type: string
+          description: Id of the member who proposed the book (who may since have been removed).
+          examples: ["3"]
+        status:
+          type: string
+          enum: [reading_proposal, currently_reading, already_read]
+          description: |
+            `reading_proposal` is an open proposal; `currently_reading` is the book
+            the club is reading now; `already_read` is finished. A book has at
+            most one `reading_proposal` at a time.
+          examples: [reading_proposal]
+        pitch:
+          type: [string, "null"]
+          description: The proposer's pitch, or `null` when none was given. Member-entered plain text; render as text, never as HTML.
+          examples: [A novel you can read in any order.]
         created_at: { type: string, format: date-time, examples: ["2026-11-26T18:00:00Z"] }

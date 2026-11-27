@@ -3,7 +3,7 @@
   - [x] 1b. **Accounts** - sign up, log in, log out, token checked on every request
 - [x] 2. **Roles and user management** - admins grant or revoke admin and remove members; the last admin is protected
 - [x] 3. **Book catalog** - add books and view a book's details
-- [ ] 4. **Proposals** - members recommend a book; one live proposal per book
+- [x] 4. **Proposals** - members recommend a book; one live proposal per book
 - [ ] 5. **XP ledger** - automatic points for a proposal, with no double awards
 - [ ] 6. **Voting** - vote or unvote on proposals, with vote counts
 - [ ] 7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly

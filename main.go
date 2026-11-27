@@ -13,6 +13,7 @@ import (
 	"github.com/joacoague15/mate-literario-server/internal/book"
 	"github.com/joacoague15/mate-literario-server/internal/config"
 	"github.com/joacoague15/mate-literario-server/internal/database"
+	"github.com/joacoague15/mate-literario-server/internal/proposal"
 	"github.com/joacoague15/mate-literario-server/internal/server"
 )
 
@@ -51,10 +52,12 @@ func run(logger *slog.Logger) error {
 
 	accounts := account.NewHandler(account.NewService(account.NewStore(pool)), logger)
 	books := book.NewHandler(book.NewService(book.NewStore(pool)), logger, accounts.RequireAuth)
+	proposals := proposal.NewHandler(proposal.NewService(proposal.NewStore(pool)), logger, accounts.RequireAuth)
 
 	register := func(mux *http.ServeMux) {
 		accounts.Register(mux)
 		books.Register(mux)
+		proposals.Register(mux)
 	}
 	return server.New(cfg.Port, logger, pool, register).Run(ctx)
 }

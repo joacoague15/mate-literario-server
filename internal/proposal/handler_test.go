@@ -1,0 +1,189 @@
+package proposal
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/joacoague15/mate-literario-server/internal/account"
+)
+
+// withCaller stands in for account.RequireAuth: it injects a fixed caller.
+func withCaller(userID int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := account.WithIdentity(r.Context(), account.Identity{SessionID: 1, UserID: userID})
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// passThrough is a broken auth middleware that sets no identity.
+func passThrough(next http.Handler) http.Handler { return next }
+
+func newTestMux(t *testing.T, store *fakeStore, auth func(http.Handler) http.Handler) *http.ServeMux {
+	t.Helper()
+	h := NewHandler(NewService(store), slog.New(slog.NewTextHandler(io.Discard, nil)), auth)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	return mux
+}
+
+func serve(mux *http.ServeMux, method, path, body string) *httptest.ResponseRecorder {
+	var r *http.Request
+	if body == "" {
+		r = httptest.NewRequest(method, path, nil)
+	} else {
+		r = httptest.NewRequest(method, path, strings.NewReader(body))
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	return w
+}
+
+const (
+	bookNotFound     = `"code":"not_found","message":"book not found"`
+	proposalNotFound = `"code":"not_found","message":"proposal not found"`
+)
+
+func TestCreateRoute(t *testing.T) {
+	long := strings.Repeat("a", maxPitchRunes+1)
+
+	tests := []struct {
+		name       string
+		path       string // defaults to /v1/books/12/proposals
+		body       string
+		wantStatus int
+		wantBody   []string // substrings of the body
+	}{
+		{
+			name: "with pitch", body: `{"pitch":" Read it in any order. "}`,
+			wantStatus: http.StatusCreated,
+			wantBody: []string{
+				`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7"`, `"status":"reading_proposal"`,
+				`"pitch":"Read it in any order."`, `"created_at":"2026-11-26T18:00:00Z"`,
+			},
+		},
+		{name: "empty object", body: `{}`, wantStatus: http.StatusCreated, wantBody: []string{`"pitch":null`}},
+		{name: "null pitch", body: `{"pitch":null}`, wantStatus: http.StatusCreated, wantBody: []string{`"pitch":null`}},
+		{name: "blank pitch", body: `{"pitch":"   "}`, wantStatus: http.StatusCreated, wantBody: []string{`"pitch":null`}},
+		{name: "unknown field", body: `{"pitch":"x","proposed_by":"1"}`, wantStatus: http.StatusBadRequest, wantBody: []string{`"code":"invalid_json"`}},
+		{name: "trailing data", body: `{"pitch":"x"} {}`, wantStatus: http.StatusBadRequest, wantBody: []string{`"code":"invalid_json"`}},
+		{name: "not JSON", body: `pitch=x`, wantStatus: http.StatusBadRequest, wantBody: []string{`"code":"invalid_json"`}},
+		{name: "empty body", body: "", wantStatus: http.StatusBadRequest, wantBody: []string{`"code":"invalid_json"`}},
+		{name: "pitch too long", body: `{"pitch":"` + long + `"}`, wantStatus: http.StatusUnprocessableEntity, wantBody: []string{`"code":"validation_failed","message":"pitch must be at most 1000 characters"`}},
+		{name: "NUL escape in pitch", body: `{"pitch":"Ray\u0000uela"}`, wantStatus: http.StatusUnprocessableEntity, wantBody: []string{`"code":"validation_failed","message":"pitch must not contain NUL characters"`}},
+		{name: "unknown book", path: "/v1/books/13/proposals", body: `{}`, wantStatus: http.StatusNotFound, wantBody: []string{bookNotFound}},
+		{name: "book id zero", path: "/v1/books/0/proposals", body: `{}`, wantStatus: http.StatusNotFound, wantBody: []string{bookNotFound}},
+		{name: "book id negative", path: "/v1/books/-1/proposals", body: `{}`, wantStatus: http.StatusNotFound, wantBody: []string{bookNotFound}},
+		{name: "book id not a number", path: "/v1/books/abc/proposals", body: `{}`, wantStatus: http.StatusNotFound, wantBody: []string{bookNotFound}},
+		{name: "book id overflow", path: "/v1/books/99999999999999999999/proposals", body: `{}`, wantStatus: http.StatusNotFound, wantBody: []string{bookNotFound}},
+		{name: "bad book id checked before body", path: "/v1/books/abc/proposals", body: `not json`, wantStatus: http.StatusNotFound, wantBody: []string{bookNotFound}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := newTestMux(t, newFakeStore(12), withCaller(7))
+			path := tt.path
+			if path == "" {
+				path = "/v1/books/12/proposals"
+			}
+
+			w := serve(mux, "POST", path, tt.body)
+
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body = %s", w.Code, tt.wantStatus, w.Body.String())
+			}
+			for _, s := range tt.wantBody {
+				if !strings.Contains(w.Body.String(), s) {
+					t.Errorf("body = %s, want it to contain %s", w.Body.String(), s)
+				}
+			}
+		})
+	}
+}
+
+func TestCreateRouteDuplicate(t *testing.T) {
+	store := newFakeStore(12)
+	first := serve(newTestMux(t, store, withCaller(7)), "POST", "/v1/books/12/proposals", `{"pitch":"First pitch"}`)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want 201", first.Code)
+	}
+
+	again := serve(newTestMux(t, store, withCaller(9)), "POST", "/v1/books/12/proposals", `{"pitch":"Another pitch"}`)
+
+	if again.Code != http.StatusOK {
+		t.Fatalf("duplicate status = %d, want 200", again.Code)
+	}
+	if again.Body.String() != first.Body.String() {
+		t.Errorf("duplicate body = %s, want the existing proposal %s", again.Body.String(), first.Body.String())
+	}
+}
+
+func TestGetRoute(t *testing.T) {
+	store := newFakeStore(12)
+	if _, _, err := NewService(store).Create(context.Background(), 7, 12, "First pitch"); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	mux := newTestMux(t, store, withCaller(9))
+
+	ok := serve(mux, "GET", "/v1/proposals/1", "")
+	if ok.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", ok.Code)
+	}
+	for _, s := range []string{`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7"`, `"status":"reading_proposal"`, `"pitch":"First pitch"`} {
+		if !strings.Contains(ok.Body.String(), s) {
+			t.Errorf("body = %s, want it to contain %s", ok.Body.String(), s)
+		}
+	}
+
+	for _, id := range []string{"2", "0", "-1", "abc", "99999999999999999999"} {
+		t.Run("not found "+id, func(t *testing.T) {
+			w := serve(mux, "GET", "/v1/proposals/"+id, "")
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404", w.Code)
+			}
+			if !strings.Contains(w.Body.String(), proposalNotFound) {
+				t.Errorf("body = %s, want the proposal not_found error", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestRoutesStoreError(t *testing.T) {
+	store := newFakeStore(12)
+	store.err = context.DeadlineExceeded
+	mux := newTestMux(t, store, withCaller(7))
+
+	for _, req := range []struct{ method, path, body string }{
+		{"POST", "/v1/books/12/proposals", `{}`},
+		{"GET", "/v1/proposals/1", ""},
+	} {
+		w := serve(mux, req.method, req.path, req.body)
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), `"code":"internal"`) {
+			t.Errorf("%s %s = %d %s, want 500 internal", req.method, req.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestRoutesWithoutIdentity(t *testing.T) {
+	store := newFakeStore(12)
+	mux := newTestMux(t, store, passThrough)
+
+	for _, req := range []struct{ method, path, body string }{
+		{"POST", "/v1/books/12/proposals", `{}`},
+		{"GET", "/v1/proposals/1", ""},
+	} {
+		w := serve(mux, req.method, req.path, req.body)
+		if w.Code != http.StatusInternalServerError {
+			t.Errorf("%s %s status = %d, want 500", req.method, req.path, w.Code)
+		}
+	}
+	if store.calls != 0 {
+		t.Errorf("store called %d times without an identity", store.calls)
+	}
+}

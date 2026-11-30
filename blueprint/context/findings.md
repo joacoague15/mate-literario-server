@@ -747,3 +747,118 @@ listed and read: `GET /v1/users/{id}/profile` is the only `GET` pattern under
 `DELETE`, and the catch-all `/` is strictly more general, so no conflict or
 shadowing exists at the target. The real combined registration was not
 executed (the binary was not started).
+Re-examined 2026-11-30 by /audit (scope: current, Feature 12; all lenses):
+still open; P3 stands. Feature 12 adds four patterns, two of them under the
+`/v1/books/{id}/` prefix that `internal/book` and `internal/proposal` also
+use, and its tests register only its own routes. No conflict exists: the
+binary built from the Feature 12 working tree started and served all four
+routes in the feature's live check, which runs the real combined
+registration once. Nothing automated repeats that.
+Re-examined 2026-11-30 by /audit independent (scope: current, Feature 12,
+target 374143c): still open; P3 stands. Every `mux.Handle` pattern under
+`/v1/books` and `/v1/comments` was listed and read: `POST /v1/books`,
+`GET /v1/books/{id}`, `POST /v1/books/{id}/proposals`, and the four new
+comment patterns. No two share a method and path shape, so no conflict
+exists at the target. The reviewer did not start the binary, so the combined
+registration was not executed in this pass.
+
+### F-33 [P3] open - Comment store database calls run without a deadline
+
+**File:** internal/comment/store.go:26
+**Found:** 2026-11-30 by /audit (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound call,
+database included, has a timeout. The five `PgStore` methods pass the request
+context straight to the queries, and nothing bounds it: a stuck query holds a
+pool connection until the client hangs up or the server's 30 s write timeout
+closes the response. This is the same gap as F-04, F-11, F-13, F-18, F-23,
+F-27 and F-30, repeated in the new package. Impact today is small: every
+query is a single-row write or one indexed page of at most 101 rows.
+**Suggested fix:** Fix it once for every store rather than per package, for
+example a statement timeout on the pool in `internal/database`, as its own
+small fix. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 12, target 374143c): confirmed, still open; P3 stands. All five
+`PgStore` methods (store.go:26, :38, :54, :66, :78) and `requireBook` (:85)
+pass the request context through with no `context.WithTimeout`. None holds a
+transaction or an explicit row lock, so a stalled call costs one pool
+connection and blocks no other writer.
+
+### F-34 [P3] open - Comment store's SQL has only a one-off manual run as evidence
+
+**File:** internal/comment/store.go:26
+**Found:** 2026-11-30 by /audit (scope: current; lens: tests)
+**Why it matters:** The unit tests run the service and handler against a fake
+store, so the fake, not the SQL, decides which comments are live, who owns
+them, and what an edit returns. The real queries (the two data-modifying
+CTEs, the keyset page, the scoped update and soft delete) and the row
+mapping in `toComment` were executed once, by hand, during /implement
+against a throwaway database: add, list with `limit` and `cursor`, edit,
+delete, repeated delete, and the 403 and 404 cases returned the documented
+statuses, and the stored rows matched. That run is not repeatable and nothing
+fails if a query regresses. Three paths had no run at all: a removed member's
+comment staying listed with their name (the `users` join has no `deleted_at`
+filter; checked by reading only), an admin who is not the author (unit tests
+only), and `Update` matching no row after the owner check passed (a
+concurrent delete; no unit test either, because the fake cannot interleave).
+Same repo-wide gap as F-10, F-14, F-24, F-26 and F-31.
+**Suggested fix:** Add a database test harness once, as its own work item,
+and cover the stores there. Inside this package, a one-line hook on the fake
+store would let a unit test cover the "deleted between check and update"
+404. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 12, target 374143c): confirmed, still open; P3 stands.
+`go test -cover ./internal/comment/` reports 76.4% with `store.go`
+unexercised. The reviewer did not start Docker or a database, so the SQL has
+no independent run; the builder's live run is not recorded in the spec
+(step 5 is checked, but the spec has no evidence section), only here. By
+reading, no defect was found: the generated SQL matches `queries.sql`; both
+CTE queries return the written row joined to `users`; an update that matches
+no row yields `pgx.ErrNoRows`, which store.go:68 maps to `ErrNotFound`; and
+the Go trim and length rule is at least as strict as the
+`length(btrim(body)) between 1 and 5000` check, so a validated body cannot
+fail it.
+
+### F-35 [P3] open - The comment list pages by id, but the book index is ordered by created_at
+
+**File:** internal/comment/queries.sql:16
+**Found:** 2026-11-30 by /audit (scope: current; lens: performance)
+**Why it matters:** `ListCommentsByBook` filters `book_id = $1 and id > $2`
+and sorts by `id`. The only supporting index is `comments_book_idx
+(book_id, created_at)`, so Postgres can find the book's rows through it but
+must then filter on `id` and sort them, reading every comment of the book
+for each page. coding-standards.md (Database) asks for an index on the
+columns a frequent query filters or sorts on. No measurement was taken, and
+at this club's size the cost is negligible; it grows only with the number of
+comments on one book.
+**Suggested fix:** Leave it until a book has enough comments to matter. Then
+add a new goose migration with an index on `comments (book_id, id)`
+(optionally `where deleted_at is null`). Do not switch the page order to
+`created_at`: the cursor would need two columns. Current requirement lost:
+None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 12, target 374143c): confirmed by reading, still open; P3 stands.
+`comments_book_idx (book_id, created_at)` (00001_initial_schema.sql:192) is
+the only index besides the primary key, and the query filters and sorts on
+`id`. No plan or timing was measured. Postgres may instead walk the primary
+key in `id` order and filter by `book_id`, which is also unbounded for a book
+with few comments in a large table.
+
+### F-36 [P3] open - A retried comment POST adds a duplicate, and the spec records no decision on it
+
+**File:** internal/comment/handler.go:55
+**Found:** 2026-11-30 by /audit independent (scope: current; lens: quality)
+**Why it matters:** coding-standards.md (HTTP API) says writes a client may
+retry must be idempotent (a natural key or an `Idempotency-Key` header).
+`POST /v1/books/{id}/comments` has neither, so a double submit or a retry
+after a lost response stores the same comment twice (store.go:30).
+`openapi.yaml` says so in the operation description, but the spec never
+states it as a decision, unlike the delete, which it makes retry-safe on
+purpose. Impact is small: the author sees the duplicate in the list and can
+delete it, and no XP or other state depends on a comment. Same class as F-25,
+lower risk because a delete exists.
+**Suggested fix:** A user decision, not an automatic repair. Either accept it
+(record the reason here; the openapi text already warns clients), or add an
+optional `Idempotency-Key` in a later work item if a client needs safe
+retries. Do not change the shipped "many comments per member per book"
+behavior without that decision. Current requirement lost: None for accepting.
+**Resolution:**

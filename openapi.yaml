@@ -696,6 +696,112 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/books/{id}/comments:
+    post:
+      summary: Comment on a book
+      description: |
+        Any member, on any book whatever its status. The caller is the author;
+        the request carries no user id. A member may comment on the same book
+        many times, so retrying a request that may have succeeded can add a
+        second comment.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommentRequest" }
+      responses:
+        "201":
+          description: The new comment; `edited_at` is `null`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Comment" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    get:
+      summary: List a book's comments
+      description: |
+        Any member. The book's comments ordered by id, oldest first. Deleted
+        comments are never returned; a removed member's comments stay listed
+        with their name. Pass the previous page's `next_cursor` as `cursor`
+        for the next page.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque; use the `next_cursor` value from the previous page.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of comments; `comments` is empty when the book has none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommentPage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/comments/{id}:
+    put:
+      summary: Edit your own comment
+      description: |
+        Only the comment's author; admins get no extra rights. Replaces the
+        body and sets `edited_at`, also when the new body equals the old one.
+        A deleted comment cannot be edited.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CommentID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommentRequest" }
+      responses:
+        "200":
+          description: The edited comment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Comment" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotCommentAuthor" }
+        "404": { $ref: "#/components/responses/CommentNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      summary: Delete your own comment
+      description: |
+        Only the comment's author; admins get no extra rights. No request body
+        is read. The comment disappears from the book's list and cannot be
+        restored. Deleting your own comment again changes nothing, so retrying
+        is safe.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CommentID"
+      responses:
+        "204":
+          description: The comment is deleted (now, or already).
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/NotCommentAuthor" }
+        "404": { $ref: "#/components/responses/CommentNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -743,6 +849,12 @@ components:
       required: true
       description: The member's user id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["7"] }
+    CommentID:
+      name: id
+      in: path
+      required: true
+      description: The comment's id. Anything but a positive integer is answered with `404`.
+      schema: { type: string, examples: ["12"] }
 
   responses:
     InvalidJSON:
@@ -792,6 +904,21 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     MeetingNotFound:
       description: "No meeting has this id. Error code: `not_found`, message `meeting not found`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    CommentNotFound:
+      description: |
+        No comment has this id, or it was deleted (your own deleted comment
+        still answers `204` to a delete). Error code: `not_found`, message
+        `comment not found`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotCommentAuthor:
+      description: |
+        The comment belongs to another member; being an admin does not help.
+        Error code: `forbidden`, message `you can only change your own comments`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1182,3 +1309,57 @@ components:
           type: integer
           minimum: 1
           examples: [3]
+
+    CommentRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body:
+          type: string
+          description: |
+            Surrounding whitespace is trimmed before storing. 1 to 5000
+            characters after trimming, counted as Unicode code points; no NUL
+            characters.
+          examples: ["Loved the ending."]
+
+    Comment:
+      type: object
+      description: A member's comment on a book.
+      required: [id, book_id, user_id, author_display_name, body, created_at, edited_at]
+      properties:
+        id: { type: string, examples: ["12"] }
+        book_id: { type: string, examples: ["3"] }
+        user_id:
+          type: string
+          description: Id of the author (who may since have been removed).
+          examples: ["7"]
+        author_display_name:
+          type: string
+          description: |
+            The author's current display name, also for a removed member.
+            Member-entered plain text; render as text, never as HTML.
+          examples: [Ana]
+        body:
+          type: string
+          description: Member-entered plain text; render as text, never as HTML.
+          examples: ["Loved the ending."]
+        created_at: { type: string, format: date-time, examples: ["2026-11-30T18:00:00Z"] }
+        edited_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the comment was last edited; `null` if it never was.
+          examples: ["2026-11-30T19:00:00Z"]
+
+    CommentPage:
+      type: object
+      required: [comments, next_cursor]
+      properties:
+        comments:
+          type: array
+          description: Always an array; ordered by id, oldest first.
+          items: { $ref: "#/components/schemas/Comment" }
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` for the next page; `null` on the last page.
+          examples: ["12"]

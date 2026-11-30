@@ -12,6 +12,7 @@ import (
 	"github.com/joacoague15/mate-literario-server/internal/account"
 	"github.com/joacoague15/mate-literario-server/internal/attendance"
 	"github.com/joacoague15/mate-literario-server/internal/book"
+	"github.com/joacoague15/mate-literario-server/internal/comment"
 	"github.com/joacoague15/mate-literario-server/internal/config"
 	"github.com/joacoague15/mate-literario-server/internal/database"
 	"github.com/joacoague15/mate-literario-server/internal/library"
@@ -63,6 +64,7 @@ func run(logger *slog.Logger) error {
 	meetings := meeting.NewHandler(meeting.NewService(meeting.NewStore(pool)), logger, accounts.RequireAuth)
 	attendances := attendance.NewHandler(attendance.NewService(attendance.NewStore(pool)), logger, accounts.RequireAuth)
 	profiles := profile.NewHandler(profile.NewService(profile.NewStore(pool)), logger, accounts.RequireAuth)
+	comments := comment.NewHandler(comment.NewService(comment.NewStore(pool)), logger, accounts.RequireAuth)
 
 	register := func(mux *http.ServeMux) {
 		accounts.Register(mux)
@@ -73,6 +75,7 @@ func run(logger *slog.Logger) error {
 		meetings.Register(mux)
 		attendances.Register(mux)
 		profiles.Register(mux)
+		comments.Register(mux)
 	}
 	return server.New(cfg.Port, logger, pool, register).Run(ctx)
 }

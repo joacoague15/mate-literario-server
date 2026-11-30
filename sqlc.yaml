@@ -99,3 +99,14 @@ sql:
         overrides:
           - db_type: timestamptz
             go_type: time.Time
+  - engine: postgresql
+    schema: internal/database/migrations
+    queries: internal/comment/queries.sql
+    gen:
+      go:
+        package: commentdb
+        out: internal/comment/commentdb
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time

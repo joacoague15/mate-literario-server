@@ -110,3 +110,14 @@ sql:
         overrides:
           - db_type: timestamptz
             go_type: time.Time
+  - engine: postgresql
+    schema: internal/database/migrations
+    queries: internal/rating/queries.sql
+    gen:
+      go:
+        package: ratingdb
+        out: internal/rating/ratingdb
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time

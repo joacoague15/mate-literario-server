@@ -12,6 +12,6 @@
 - [x] 10. **Attendance** - admins confirm or un-confirm who came, with XP awarded and reversed
 - [x] 11. **Profile** - a member's meetings attended, XP, and level
 - [x] 12. **Comments** - add, edit, and delete your own comments on a book
-- [ ] 13. **Ratings** - score a book from 1 to 10, with the average shown
+- [x] 13. **Ratings** - score a book from 1 to 10, with the average shown
 - [ ] 14. **Book files** - admins upload a book's file; members download it through a signed link
 - [ ] 15. **API reference review** - a final pass so every endpoint reads consistently for the future UI

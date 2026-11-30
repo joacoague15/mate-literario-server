@@ -218,6 +218,11 @@ target b36b90a): still open; unchanged. Feature 6 adds no book-keyed query.
 Its vote queries filter `votes` by `(proposal_id, user_id)` or
 `proposal_id`, which the `votes` primary key serves, and join `users` by
 primary key.
+Re-examined 2026-11-30 by /audit independent (scope: current, Feature 13,
+target cf73073): still open; unchanged. Feature 13 is the first code to query
+`ratings`, and both queries lead with `book_id` (`GetRatingTotals`,
+internal/rating/queries.sql:15; `GetOwnScore`, :24), which the primary key
+`(book_id, user_id)` serves. Nothing queries `ratings` by `user_id` alone.
 
 ### F-13 [P3] open - Proposal store database calls run without a deadline
 
@@ -761,6 +766,14 @@ target 374143c): still open; P3 stands. Every `mux.Handle` pattern under
 comment patterns. No two share a method and path shape, so no conflict
 exists at the target. The reviewer did not start the binary, so the combined
 registration was not executed in this pass.
+Re-examined 2026-11-30 by /audit independent (scope: current, Feature 13,
+target cf73073): still open; P3 stands. Feature 13 adds
+`PUT /v1/books/{id}/rating` and `GET /v1/books/{id}/rating`
+(internal/rating/handler.go:28-29), a third package under `/v1/books/{id}/`.
+All 33 registered patterns were listed and read: no other pattern has the
+`/v1/books/{id}/rating` path, so no conflict exists at the target. The
+package's tests register only its own two routes, and the reviewer did not
+start the binary, so the combined registration was not executed in this pass.
 
 ### F-33 [P3] open - Comment store database calls run without a deadline
 
@@ -861,4 +874,56 @@ lower risk because a delete exists.
 optional `Idempotency-Key` in a later work item if a client needs safe
 retries. Do not change the shipped "many comments per member per book"
 behavior without that decision. Current requirement lost: None for accepting.
+**Resolution:**
+
+### F-37 [P3] open - Rating store database calls run without a deadline
+
+**File:** internal/rating/store.go:26
+**Found:** 2026-11-30 by /audit independent (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound call,
+database included, has a timeout. `PgStore.Rate` (store.go:26) and
+`PgStore.Totals` (:38) pass the request context straight to `BookExists`
+(:62), `UpsertRating` (:31), `GetRatingTotals` (:42) and `GetOwnScore` (:48)
+with no `context.WithTimeout`. A `PUT` runs five statements in a row
+(`BookExists` twice, because `Service.Rate` calls `Rate` and then `Totals`),
+so a stalled database holds the request and one pool connection until the
+client disconnects. No statement runs in a transaction or takes an explicit
+row lock, so nothing else is blocked. Same drift as F-04, F-11, F-13, F-18,
+F-23, F-27, F-30 and F-33, repeated in a ninth store. Low impact at the
+project's scale.
+**Suggested fix:** Fix once for every store, not in this package: a
+statement timeout on the pool in `internal/database`, or one request-scoped
+`context.WithTimeout` with `defer cancel()` in shared middleware. Current
+requirement lost: None.
+**Resolution:**
+
+### F-38 [P3] open - Rating SQL and the removed-member rule have no recorded evidence
+
+**File:** internal/rating/store.go:26
+**Found:** 2026-11-30 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The spec's Testing section says the "removed members are
+not counted" rule and the SQL itself cannot be unit-tested and that step 5's
+live check "is the only evidence", to be reported "as run or not run". Step 5
+is checked and the spec is `verified`, but the spec records no result either
+way (it has no evidence section), and this review request has Check not
+required. The unit tests run a fake store in which, by its own comment,
+"every user is active" (rating_test.go:19-21);
+`go test -cover ./internal/rating/` reports 69.9% with `store.go`
+unexercised. So nothing recorded shows the `users.deleted_at is null` join
+(queries.sql:18-20), the `on conflict (book_id, user_id) do update` setting
+`updated_at` (:8-10), or the `pgx.ErrNoRows` -> "not rated" branch
+(store.go:50) ever ran against a database. The independent reviewer did not
+start Docker or query a database. By reading, no defect was found: the
+generated SQL matches `queries.sql`; the conflict target is the table's
+primary key; an aggregate without `group by` always returns one row, so
+`GetRatingTotals` cannot yield `pgx.ErrNoRows`; `coalesce(sum, 0)` and the
+`::bigint` casts give `int64` fields; and the service limits the score to
+1-10 before the `int16` conversion (store.go:31), inside the column's check.
+Same gap class as F-10, F-14, F-24, F-26, F-31 and F-34.
+**Suggested fix:** No code change. Before `/complete`, either record in the
+spec or here what step 5's live run returned (in particular `count` and
+`average` before and after marking one rater removed, and the stored
+`ratings` row after a changed score), or record that it was not run. Longer
+term, one opt-in integration test package would close this whole class.
+Current requirement lost: None.
 **Resolution:**

@@ -755,6 +755,58 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/books/{id}/rating:
+    put:
+      summary: Rate a book
+      description: |
+        Any member, on any book whatever its status. Sets the caller's score,
+        or replaces it if they already rated the book; a member has at most
+        one rating per book, so retrying is safe. The caller is the rater; the
+        request carries no user id. A rating cannot be removed, only changed.
+        A `score` that is not a JSON integer (a string, `7.5`) is answered
+        with `400`; a missing, `null`, or out-of-range score with `422`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RatingRequest" }
+      responses:
+        "200":
+          description: |
+            The book's rating summary after the change; `your_score` is the
+            score just sent. The same answer for a first rating and a change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RatingSummary" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    get:
+      summary: View a book's rating
+      description: |
+        Any member. The book's average score, how many members rated it, and
+        the caller's own score. Other members' individual scores are never
+        returned.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      responses:
+        "200":
+          description: The book's rating summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RatingSummary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/comments/{id}:
     put:
       summary: Edit your own comment
@@ -1363,3 +1415,43 @@ components:
           type: [string, "null"]
           description: Pass as `cursor` for the next page; `null` on the last page.
           examples: ["12"]
+
+    RatingRequest:
+      type: object
+      additionalProperties: false
+      required: [score]
+      properties:
+        score:
+          type: integer
+          minimum: 1
+          maximum: 10
+          examples: [8]
+
+    RatingSummary:
+      type: object
+      description: |
+        A book's rating as shown to the caller. Ratings of removed members stay
+        stored but are not counted in `count` or `average`.
+      required: [book_id, average, count, your_score]
+      properties:
+        book_id: { type: string, examples: ["3"] }
+        average:
+          type: [number, "null"]
+          minimum: 1
+          maximum: 10
+          description: |
+            The counted scores' mean, rounded to one decimal place (half away
+            from zero); `null`, never 0, when nobody has rated. A JSON number,
+            unlike ids.
+          examples: [7.5]
+        count:
+          type: integer
+          minimum: 0
+          description: How many active members rated the book.
+          examples: [2]
+        your_score:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 10
+          description: The caller's own score; `null` if they have not rated the book.
+          examples: [8]

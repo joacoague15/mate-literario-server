@@ -774,6 +774,16 @@ All 33 registered patterns were listed and read: no other pattern has the
 `/v1/books/{id}/rating` path, so no conflict exists at the target. The
 package's tests register only its own two routes, and the reviewer did not
 start the binary, so the combined registration was not executed in this pass.
+Re-examined 2026-11-30 by /audit independent (scope: current, Feature 14,
+target 8d73c59): still open; P3 stands. Feature 14 adds
+`PUT /v1/books/{id}/files/{format}`, `GET /v1/books/{id}/files`, and
+`GET /v1/books/{id}/files/{format}/download`
+(internal/bookfile/handler.go:29-31), a fourth package under
+`/v1/books/{id}/`. All ten `/v1/books` patterns were listed and read: no
+other pattern has a `files` segment, so no conflict exists at the target.
+The package's tests register only its own three routes, and the reviewer did
+not start the binary, so the combined registration was not executed in this
+pass.
 
 ### F-33 [P3] open - Comment store database calls run without a deadline
 
@@ -926,4 +936,163 @@ spec or here what step 5's live run returned (in particular `count` and
 `ratings` row after a changed score), or record that it was not run. Longer
 term, one opt-in integration test package would close this whole class.
 Current requirement lost: None.
+**Resolution:**
+
+### F-39 [P3] open - Book file store database calls run without a deadline
+
+**File:** internal/bookfile/store.go:25
+**Found:** 2026-11-30 by /audit (scope: current; lens: performance)
+**Why it matters:** coding-standards.md (Context) says every outbound call,
+database included, has a timeout. `BookTitle` (:25), `SaveFile` (:37),
+`ListFiles` (:59) and `StoragePath` (:79) pass the request context straight
+to sqlc. The two Supabase calls are bounded (5 minutes and 10 seconds in
+bookfile.go), but the database calls around them are not, and the upload
+route extends the connection deadlines to 5 minutes (handler.go:69-72), so a
+stalled database can hold an upload request for that long. No database
+connection is held while the file streams to storage. Same drift as F-04,
+F-11, F-13, F-18, F-23, F-27, F-30, F-33 and F-37, in a tenth store.
+**Suggested fix:** Fix once for every store, not here: a statement timeout
+on the pool in `internal/database`, or one request-scoped
+`context.WithTimeout` in shared middleware (the upload route would need its
+own longer bound). Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 14, target 8d73c59): confirmed by reading, still open; P3 stands. All
+four `PgStore` methods (store.go:26, :38, :60, :80) pass the caller's context
+to sqlc with no `context.WithTimeout`. None runs in a transaction or takes an
+explicit row lock, so a stalled call costs one pool connection and blocks no
+other writer. `SaveFile` runs on the request context after the storage
+upload, not on the 5-minute upload context.
+
+### F-40 [P3] open - Book file SQL and the real Supabase calls have only a one-off manual run as evidence
+
+**File:** internal/bookfile/store.go:37
+**Found:** 2026-11-30 by /audit (scope: current; lens: tests)
+**Why it matters:** `store.go` and the real Storage API are outside the unit
+tests (fakes for `Store` and `Storage`; `go test -cover` reports 83.2% for
+`internal/bookfile` with `store.go` unexercised, and 91.7% for
+`internal/supabase` against `httptest` only). The spec says step 7's live
+check is their only evidence. It was run once by the builder on 2026-11-30
+against a throwaway stack and the owner's real bucket, and is recorded here
+because the spec has no evidence section: admin upload 200; list showed the
+file; a member's signed link returned 200 with `Content-Type:
+application/pdf`, a `Content-Disposition` file name of `Prueba_
+archivo_1.pdf`, and bytes identical to the upload (31 bytes); the link
+without its token returned 400; a replace kept id 1, set `size_bytes` to
+200000, and its link returned the new bytes; the `book_files` row was `1 | 1
+| pdf | books/1.pdf | 200000 | 1`; the first link returned 400 after 65
+seconds; member upload 403, unknown format 404, unknown book 404, declared
+52428801 bytes 413, empty 422, chunked 411, no token 401; the object was
+absent before the run and deleted after it (bucket listing `[]`). Not run
+live: the 502 path, a file near 50 MB, an upload slower than the server's
+15-second read timeout (see F-42), `mobi` and `epub`. A regression in the
+SQL or a change in Supabase's API would not be caught by `go test`. Same gap
+class as F-10, F-14, F-24, F-26, F-31, F-34 and F-38.
+**Suggested fix:** No code change now. Longer term, one opt-in integration
+test package would close this class. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 14, target 8d73c59): confirmed, still open; P3 stands.
+`go test -count=1 -cover` reproduced 83.2% for `internal/bookfile` and 91.7%
+for `internal/supabase`. The independent reviewer did not start Docker, query
+a database, or call Supabase, so the live run above is the builder's only and
+has no independent repeat. By reading, no defect was found: the generated SQL
+matches `queries.sql`; the upsert's conflict target is the table's
+`unique (book_id, format)` constraint and it leaves `storage_path` untouched,
+which is safe because the path is derived from the same two values;
+`pgx.ErrNoRows` maps to `ErrBookNotFound` (store.go:27) and `ErrFileNotFound`
+(:81); and the service keeps `size` within 1 to 52,428,800, inside the
+`size_bytes > 0` check.
+
+### F-41 [P3] open - Upload checks the format before the admin rule, which the spec order and openapi.yaml do not say
+
+**File:** internal/bookfile/bookfile.go:128
+**Found:** 2026-11-30 by /audit (scope: current; lens: quality)
+**Why it matters:** The spec's upload order is "identity, path ids, admin
+check, length checks, book lookup", and says a member "gets 403 ... before
+the body is read". `Service.Upload` validates the format (:128) before
+`caller.IsAdmin` (:132), so a member who sends `PUT
+/v1/books/12/files/txt` gets 404 "file format not found", not 403
+(`TestUploadRefusals`, "unknown format from a member", pins this).
+openapi.yaml:825-826 states the 403 rule without the exception. Nothing is
+exposed: the three formats are public in the API reference, and no body is
+read or storage touched either way. It is a contract ambiguity a client
+author could trip on, not a defect.
+**Suggested fix:** Owner's choice: move the admin check above the format
+check (two lines and one test row), or keep the order and add one sentence
+to the upload description in `openapi.yaml`. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 14, target 8d73c59): confirmed, still open; P3 stands. The format
+lookup is at bookfile.go:128-131 and the admin check at :132-134;
+`TestUploadRefusals` ("unknown format from a member", bookfile_test.go:263)
+pins the 404. The handler also answers a malformed book id with 404 before
+the service's admin check (handler.go:60-64), so a member sending
+`PUT /v1/books/abc/files/epub` gets 404, not 403; the same sentence in
+`openapi.yaml` would cover both. No body is read and storage is not touched
+on either path.
+
+### F-42 [P3] unverified - The upload's 5-minute deadline extension has never been exercised, and its failure would be silent
+
+**File:** internal/bookfile/handler.go:71
+**Found:** 2026-11-30 by /audit (scope: current; lens: tests)
+**Why it matters:** The server's `ReadTimeout` is 15 s and `WriteTimeout`
+30 s (internal/server/server.go). The upload handler lifts them with
+`http.NewResponseController(w).SetReadDeadline/SetWriteDeadline` and
+discards both errors (:71-72), which is deliberate so `httptest` recorders
+work. By reading, the chain is sound: both middleware writers are
+`statusRecorder`, which has `Unwrap` (internal/server/middleware.go:37), so
+the controller reaches the real connection. But no test or live run has
+sent an upload that takes longer than 15 seconds: the live check used 31
+bytes and 200 KB. If the extension ever stopped working (a new middleware
+writer without `Unwrap`, for instance), large or slow uploads would be cut
+at 15 s with no log line pointing at the cause. Also unknown: whether the
+production host's proxy imposes its own request-time or body-size limit
+below 5 minutes / 50 MB.
+**Suggested fix:** Missing validation: one manual upload of a file near
+50 MB over a throttled connection (`curl --limit-rate`) against a local
+stack, and the same once against production. Optionally log at warn level
+when `SetReadDeadline` returns an error other than
+`http.ErrNotSupported`. Current requirement lost: None.
+**Resolution:** Re-examined 2026-11-30 by /audit independent (scope: current,
+Feature 14, target 8d73c59): still unverified; P3 stands. By reading, the
+chain holds: `recoverPanic` and `logRequests` both wrap the writer in
+`statusRecorder`, which has `Unwrap` (internal/server/middleware.go:37),
+`requestID` passes the writer through, and the handler tests use a bare
+`httptest.ResponseRecorder`, so no test runs the handler behind the real
+middleware. The reviewer started no server, so no slow upload was sent. Two
+related details, also unobserved: the read and write deadlines are the same
+instant (handler.go:69-72) and are set before the service starts its own
+5-minute upload context (bookfile.go:150), so an upload that uses the whole
+window hits the connection deadlines first. The body read then fails, the
+service reports `ErrBodyMismatch` (bookfile.go:153), and the `400
+invalid_body` answer cannot be written because the write deadline has also
+passed, so the client sees a dropped connection, not a timeout message.
+
+### F-43 [P3] unverified - The upload's body counter can be read while the HTTP client is still reading the body
+
+**File:** internal/bookfile/bookfile.go:153
+**Found:** 2026-11-30 by /audit independent (scope: current; lens: performance)
+**Why it matters:** `Service.Upload` hands a `countingReader` to
+`supabase.Client.Upload` and, as soon as that returns, reads its `n`, `eof`,
+and `err` fields in `mismatch` (bookfile.go:247) with no synchronization.
+`net/http` documents that a `RoundTripper` may keep reading and close the
+request body in a separate goroutine after `RoundTrip` returns. That happens
+when the answer arrives before the body is fully sent: Supabase refusing
+early (a bucket size limit below 50 MB, a rejected key, a missing bucket) or
+the 5-minute context expiring mid-upload. `http.NewRequestWithContext` wraps
+the reader in a `NopCloser` (supabase.go:54), so the service has no signal
+that the transport has finished with it. In those cases the transport's
+write goroutine can still be inside `countingReader.Read` (bookfile.go:233)
+while the handler goroutine reads the same fields: a data race. The likely
+effect is small: the three fields are only compared, never dereferenced, so
+the worst outcome is a `400 invalid_body` where `502 storage_unavailable`
+was right, or the reverse, and no row is written on either path. The late
+read of the request body after the handler returns is tolerated by
+`net/http` (it returns an error). Not reproduced: the race detector needs
+cgo, which this machine lacks, and the fake `Storage` reads the body
+synchronously, so no unit test can show it.
+**Suggested fix:** Guard the three fields with a `sync.Mutex` inside
+`countingReader` (lock in `Read` around the bookkeeping and in `mismatch`),
+about six lines and no new dependency. Then run `go test -race
+./internal/bookfile/ ./internal/supabase/` on a Linux runner with a test
+whose `httptest` server answers 413 before reading the body. Current
+requirement lost: None.
 **Resolution:**

@@ -807,6 +807,127 @@ paths:
         "404": { $ref: "#/components/responses/BookNotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/books/{id}/files/{format}:
+    put:
+      summary: Upload or replace a book's file
+      description: |
+        Admins only. The request body is the file's raw bytes (no JSON, no
+        multipart form), stored under the format named in the path; the
+        request's own `Content-Type` is ignored and the bytes are not
+        inspected. Uploading a format the book already has replaces that file:
+        the file keeps its `id` and takes the new size, uploader, and upload
+        time. Sending the same file again leaves one file, so a retry is safe.
+        A file cannot be deleted, only replaced.
+
+        `Content-Length` is required (a chunked upload is answered with
+        `411`), and the file must be between 1 byte and 50 MB (52,428,800
+        bytes). A declared length over the limit is answered with `413`
+        without reading the body. A member who is not an admin gets `403`
+        before any of the body is read. An upload may take up to 5 minutes.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+        - $ref: "#/components/parameters/FileFormat"
+        - name: Content-Length
+          in: header
+          required: true
+          description: The file's size in bytes, 1 to 52428800.
+          schema: { type: integer, minimum: 1, maximum: 52428800 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The stored file. The same answer for a first upload and a replace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookFile" }
+        "400":
+          description: "The body is shorter or longer than its `Content-Length`. Nothing is recorded. Error code: `invalid_body`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/BookOrFormatNotFound" }
+        "411":
+          description: "The request has no `Content-Length`. Error code: `length_required`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: "The declared size is over 50 MB. Error code: `file_too_large`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "The file is empty (`Content-Length: 0`). Error code: `validation_failed`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "502": { $ref: "#/components/responses/StorageUnavailable" }
+
+  /v1/books/{id}/files:
+    get:
+      summary: List a book's files
+      description: |
+        Any member. The formats the book can be downloaded in, ordered by
+        `format`; at most three items, so the list is not paginated. Use it to
+        know which download links can be asked for.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      responses:
+        "200":
+          description: The book's files; `files` is `[]` when it has none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookFileList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/books/{id}/files/{format}/download:
+    get:
+      summary: Get a download link for a book's file
+      description: |
+        Any member. Returns a signed link that downloads the file straight
+        from the file storage service (Supabase), not from this API; fetch it
+        with a plain `GET` and no `Authorization` header. The link expires 60
+        seconds after it is created and works for anyone who holds it until
+        then, so use it at once and never store or share it. Every call
+        creates a new link. The file downloads under the name
+        `<book title>.<format>`, with every character of the title other than
+        letters, digits, spaces, `-`, and `_` replaced by `_`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+        - $ref: "#/components/parameters/FileFormat"
+      responses:
+        "200":
+          description: A new signed link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadLink" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          description: |
+            No book has this id (message `book not found`), the format is not
+            `epub`, `pdf`, or `mobi` (message `file format not found`), or the
+            book has no file in that format (message `file not found`). Error
+            code: `not_found`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "502": { $ref: "#/components/responses/StorageUnavailable" }
+
   /v1/comments/{id}:
     put:
       summary: Edit your own comment
@@ -907,6 +1028,12 @@ components:
       required: true
       description: The comment's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["12"] }
+    FileFormat:
+      name: format
+      in: path
+      required: true
+      description: The file's format, lowercase. Anything else is answered with `404`.
+      schema: { type: string, enum: [epub, pdf, mobi], examples: ["epub"] }
 
   responses:
     InvalidJSON:
@@ -971,6 +1098,22 @@ components:
       description: |
         The comment belongs to another member; being an admin does not help.
         Error code: `forbidden`, message `you can only change your own comments`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BookOrFormatNotFound:
+      description: |
+        No book has this id (message `book not found`), or the format is not
+        `epub`, `pdf`, or `mobi` (message `file format not found`). Error
+        code: `not_found`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    StorageUnavailable:
+      description: |
+        The file storage service could not be reached or refused the request.
+        Nothing was recorded; retrying later is safe. Error code:
+        `storage_unavailable`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1455,3 +1598,54 @@ components:
           maximum: 10
           description: The caller's own score; `null` if they have not rated the book.
           examples: [8]
+
+    BookFile:
+      type: object
+      description: One downloadable file of a book. A book has at most one file per format.
+      required: [id, book_id, format, size_bytes, uploaded_by, created_at]
+      properties:
+        id: { type: string, examples: ["4"] }
+        book_id: { type: string, examples: ["12"] }
+        format: { type: string, enum: [epub, pdf, mobi], examples: ["epub"] }
+        size_bytes:
+          type: integer
+          minimum: 1
+          maximum: 52428800
+          description: The file's size in bytes. A JSON number, unlike ids.
+          examples: [734003]
+        uploaded_by:
+          type: string
+          description: The id of the admin who uploaded the current file.
+          examples: ["1"]
+        created_at:
+          type: string
+          format: date-time
+          description: When the current file was uploaded (RFC 3339, UTC); a replace updates it.
+          examples: ["2026-11-30T18:00:00Z"]
+
+    BookFileList:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          maxItems: 3
+          description: Ordered by `format`; empty when the book has no files.
+          items: { $ref: "#/components/schemas/BookFile" }
+
+    DownloadLink:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: |
+            A signed link to the file on the storage service. Anyone holding
+            it can download until it expires; do not store or log it.
+          examples: ["https://abc.supabase.co/storage/v1/object/sign/book-files/books/12.epub?token=...&download=Rayuela.epub"]
+        expires_at:
+          type: string
+          format: date-time
+          description: When the link stops working (RFC 3339, UTC); 60 seconds after it was created.
+          examples: ["2026-11-30T18:01:00Z"]

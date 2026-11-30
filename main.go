@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/joacoague15/mate-literario-server/internal/account"
 	"github.com/joacoague15/mate-literario-server/internal/attendance"
 	"github.com/joacoague15/mate-literario-server/internal/book"
+	"github.com/joacoague15/mate-literario-server/internal/bookfile"
 	"github.com/joacoague15/mate-literario-server/internal/comment"
 	"github.com/joacoague15/mate-literario-server/internal/config"
 	"github.com/joacoague15/mate-literario-server/internal/database"
@@ -22,6 +24,7 @@ import (
 	"github.com/joacoague15/mate-literario-server/internal/rating"
 	"github.com/joacoague15/mate-literario-server/internal/reading"
 	"github.com/joacoague15/mate-literario-server/internal/server"
+	"github.com/joacoague15/mate-literario-server/internal/supabase"
 )
 
 func main() {
@@ -67,6 +70,8 @@ func run(logger *slog.Logger) error {
 	profiles := profile.NewHandler(profile.NewService(profile.NewStore(pool)), logger, accounts.RequireAuth)
 	comments := comment.NewHandler(comment.NewService(comment.NewStore(pool)), logger, accounts.RequireAuth)
 	ratings := rating.NewHandler(rating.NewService(rating.NewStore(pool)), logger, accounts.RequireAuth)
+	storage := supabase.New(cfg.SupabaseURL, cfg.SupabaseServiceKey, cfg.SupabaseBucket)
+	bookFiles := bookfile.NewHandler(bookfile.NewService(bookfile.NewStore(pool), storage, time.Now), logger, accounts.RequireAuth)
 
 	register := func(mux *http.ServeMux) {
 		accounts.Register(mux)
@@ -79,6 +84,7 @@ func run(logger *slog.Logger) error {
 		profiles.Register(mux)
 		comments.Register(mux)
 		ratings.Register(mux)
+		bookFiles.Register(mux)
 	}
 	return server.New(cfg.Port, logger, pool, register).Run(ctx)
 }

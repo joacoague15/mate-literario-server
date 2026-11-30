@@ -20,6 +20,9 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
       PORT: "8080"
+      SUPABASE_URL: ${SUPABASE_URL:?set SUPABASE_URL in .env}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:?set SUPABASE_SERVICE_KEY in .env}
+      SUPABASE_BUCKET: ${SUPABASE_BUCKET:?set SUPABASE_BUCKET in .env}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

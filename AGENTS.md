@@ -100,8 +100,14 @@ to `.env`; Docker Compose reads it automatically.
   `docker compose down` (add `-v` to wipe the database volume)
 - Database only: `docker compose up -d db`
 - Run the API on the host against that database. The app reads env vars, not
-  `.env`, so set them in the shell first. PowerShell:
-  `$env:DATABASE_URL = "postgres://mate:mate@localhost:5432/mate_literario?sslmode=disable"; go run .`
+  `.env`, so set them in the shell first. PowerShell (use the Supabase values
+  from your `.env`):
+  `$env:DATABASE_URL = "postgres://mate:mate@localhost:5432/mate_literario?sslmode=disable"; $env:SUPABASE_URL = "https://your-project.supabase.co"; $env:SUPABASE_SERVICE_KEY = "<service key>"; $env:SUPABASE_BUCKET = "<bucket>"; go run .`
+- Required settings: `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`,
+  and `SUPABASE_BUCKET` (`PORT` is optional). The server refuses to start
+  when one is missing, in production too. Book files live in a private
+  Supabase Storage bucket; `SUPABASE_SERVICE_KEY` is the secret server-side
+  key and must never be committed, logged, or sent to a client.
 - psql into the database: `docker compose exec db psql -U mate -d mate_literario`
 
 First admin: sign-up never makes an admin, and only admins can grant admin.

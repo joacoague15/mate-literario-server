@@ -4,8 +4,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 )
 
 const defaultPort = 8080
@@ -14,9 +16,17 @@ const defaultPort = 8080
 type Config struct {
 	Port        int
 	DatabaseURL string
+
+	// SupabaseURL is the Supabase project URL, without a trailing slash.
+	SupabaseURL string
+	// SupabaseServiceKey is the secret server-side key. Never log it.
+	SupabaseServiceKey string
+	// SupabaseBucket is the private Storage bucket that holds book files.
+	SupabaseBucket string
 }
 
-// Load reads and validates the configuration from the environment.
+// Load reads and validates the configuration from the environment. Its
+// errors name the variable at fault and never include a secret's value.
 func Load() (Config, error) {
 	cfg := Config{Port: defaultPort}
 
@@ -31,6 +41,24 @@ func Load() (Config, error) {
 	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")
+	}
+
+	cfg.SupabaseURL = strings.TrimRight(os.Getenv("SUPABASE_URL"), "/")
+	if cfg.SupabaseURL == "" {
+		return Config{}, errors.New("SUPABASE_URL is required")
+	}
+	if u, err := url.Parse(cfg.SupabaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return Config{}, errors.New("SUPABASE_URL must be an absolute http or https URL")
+	}
+
+	cfg.SupabaseServiceKey = os.Getenv("SUPABASE_SERVICE_KEY")
+	if cfg.SupabaseServiceKey == "" {
+		return Config{}, errors.New("SUPABASE_SERVICE_KEY is required")
+	}
+
+	cfg.SupabaseBucket = os.Getenv("SUPABASE_BUCKET")
+	if cfg.SupabaseBucket == "" {
+		return Config{}, errors.New("SUPABASE_BUCKET is required")
 	}
 
 	return cfg, nil

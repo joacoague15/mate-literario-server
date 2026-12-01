@@ -42,14 +42,15 @@ type bookResponse struct {
 }
 
 type proposalResponse struct {
-	ID         string  `json:"id"`
-	BookID     string  `json:"book_id"`
-	ProposedBy string  `json:"proposed_by"`
-	Status     string  `json:"status"`
-	Pitch      *string `json:"pitch"` // null, never omitted, when there is no pitch
-	CreatedAt  string  `json:"created_at"`
-	VoteCount  int64   `json:"vote_count"`
-	Voted      bool    `json:"voted"`
+	ID             string  `json:"id"`
+	BookID         string  `json:"book_id"`
+	ProposedBy     string  `json:"proposed_by"`
+	ProposedByName string  `json:"proposed_by_display_name"`
+	Status         string  `json:"status"`
+	Pitch          *string `json:"pitch"` // null, never omitted, when there is no pitch
+	CreatedAt      string  `json:"created_at"`
+	VoteCount      int64   `json:"vote_count"`
+	Voted          bool    `json:"voted"`
 }
 
 type readingResponse struct {
@@ -124,14 +125,15 @@ func toEntryResponse(e Entry) entryResponse {
 			CreatedAt: formatTime(e.Book.CreatedAt),
 		},
 		Proposal: proposalResponse{
-			ID:         proposalID,
-			BookID:     bookID,
-			ProposedBy: strconv.FormatInt(e.Proposal.ProposedBy, 10),
-			Status:     e.Proposal.Status,
-			Pitch:      e.Proposal.Pitch,
-			CreatedAt:  formatTime(e.Proposal.CreatedAt),
-			VoteCount:  e.Proposal.VoteCount,
-			Voted:      e.Proposal.Voted,
+			ID:             proposalID,
+			BookID:         bookID,
+			ProposedBy:     strconv.FormatInt(e.Proposal.ProposedBy, 10),
+			ProposedByName: e.Proposal.ProposedByName,
+			Status:         e.Proposal.Status,
+			Pitch:          e.Proposal.Pitch,
+			CreatedAt:      formatTime(e.Proposal.CreatedAt),
+			VoteCount:      e.Proposal.VoteCount,
+			Voted:          e.Proposal.Voted,
 		},
 	}
 	if e.Reading != nil {

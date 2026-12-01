@@ -50,12 +50,13 @@ func toEntry(r librarydb.ListLibraryEntriesRow) Entry {
 			CreatedAt: r.BookCreatedAt,
 		},
 		Proposal: Proposal{
-			ID:         r.ProposalID,
-			ProposedBy: r.ProposedBy,
-			Status:     string(r.Status),
-			CreatedAt:  r.ProposalCreatedAt,
-			VoteCount:  r.VoteCount,
-			Voted:      r.Voted,
+			ID:             r.ProposalID,
+			ProposedBy:     r.ProposedBy,
+			ProposedByName: r.ProposedByName,
+			Status:         string(r.Status),
+			CreatedAt:      r.ProposalCreatedAt,
+			VoteCount:      r.VoteCount,
+			Voted:          r.Voted,
 		},
 	}
 	if r.Pitch.Valid {

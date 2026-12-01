@@ -64,7 +64,7 @@ func TestCreateRoute(t *testing.T) {
 			name: "with pitch", body: `{"pitch":" Read it in any order. "}`,
 			wantStatus: http.StatusCreated,
 			wantBody: []string{
-				`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7"`, `"status":"reading_proposal"`,
+				`"id":"1"`, `"book_id":"12"`, `"proposed_by":"7","proposed_by_display_name":"Member 7"`, `"status":"reading_proposal"`,
 				`"pitch":"Read it in any order."`, `"created_at":"2026-11-26T18:00:00Z"`,
 				`"vote_count":1`, `"voted":true`,
 			},
@@ -250,5 +250,43 @@ func TestRoutesWithoutIdentity(t *testing.T) {
 	}
 	if store.calls != 0 {
 		t.Errorf("store called %d times without an identity", store.calls)
+	}
+}
+
+// TestProposerNameRoutes checks that every route that returns a proposal
+// names its proposer (member 7), not the caller (member 9).
+func TestProposerNameRoutes(t *testing.T) {
+	store := newFakeStore(12)
+	if _, _, err := NewService(store).Create(context.Background(), 7, 12, "First pitch"); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	mux := newTestMux(t, store, withCaller(9))
+	const want = `"proposed_by":"7","proposed_by_display_name":"Member 7"`
+
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		wantStatus int
+	}{
+		{name: "create returning the existing open proposal", method: "POST", path: "/v1/books/12/proposals", body: `{}`, wantStatus: http.StatusOK},
+		{name: "get", method: "GET", path: "/v1/proposals/1", wantStatus: http.StatusOK},
+		{name: "vote", method: "PUT", path: "/v1/proposals/1/vote", wantStatus: http.StatusOK},
+		{name: "unvote", method: "DELETE", path: "/v1/proposals/1/vote", wantStatus: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := serve(mux, tt.method, tt.path, tt.body)
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body = %s", w.Code, tt.wantStatus, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("body = %s, want it to contain %s", w.Body.String(), want)
+			}
+			if strings.Contains(w.Body.String(), "Member 9") {
+				t.Errorf("body = %s, must not name the caller", w.Body.String())
+			}
+		})
 	}
 }

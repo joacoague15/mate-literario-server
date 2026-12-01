@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash 92a8a8f31ac925dd1144d3faf0a517a8d609fcd0e394b05d6058fb345decedbd -->
+<!-- blueprint:source-hash 68b1f58ed7a93bf541c12edc4dc98c6311b2af74f29108553bc98fb489f769c1 -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, meetings, attendance, XP, and book file downloads.
@@ -56,7 +56,7 @@ Before the UI (features 1-15 are built):
 
 16. **CORS** - the UI's address may call the API from a browser; no other address may.
 17. **Current member** - an endpoint that returns the logged-in member.
-18. **Book list and names** - list all books; responses show names next to member and book ids.
+18. **Member names** - responses show the display name of who proposed each book and who attended each meeting.
 19. **Book covers** - a cover image for each book, shown with the book.
 
 Not in the MVP: UI, reminders, more XP rules, native mobile.

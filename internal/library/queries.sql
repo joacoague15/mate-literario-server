@@ -3,9 +3,11 @@
 -- the first page. The reading columns are null when the proposal has no
 -- club_readings row, which is every reading_proposal. vote_count and voted
 -- follow GetProposalWithVotes in internal/proposal/queries.sql: removed
--- members' votes do not count.
+-- members' votes do not count. The proposer's name is joined with no
+-- deleted_at filter: a removed member's proposals keep their name.
 select p.id          as proposal_id,
        p.proposed_by,
+       pu.display_name as proposed_by_name,
        p.status,
        p.pitch,
        p.created_at  as proposal_created_at,
@@ -29,6 +31,7 @@ select p.id          as proposal_id,
                  and v.user_id = sqlc.arg(caller_id))::boolean as voted
 from proposals p
 join books b on b.id = p.book_id
+join users pu on pu.id = p.proposed_by
 left join club_readings r on r.proposal_id = p.id
 where p.status = sqlc.arg(status)::proposal_status
   and (sqlc.arg(before_id)::bigint = 0 or p.id < sqlc.arg(before_id)::bigint)

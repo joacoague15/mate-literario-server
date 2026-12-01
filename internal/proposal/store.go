@@ -194,13 +194,14 @@ func toText(s *string) pgtype.Text {
 
 func toProposal(r proposaldb.GetProposalWithVotesRow) Proposal {
 	p := Proposal{
-		ID:         r.ID,
-		BookID:     r.BookID,
-		ProposedBy: r.ProposedBy,
-		Status:     string(r.Status),
-		CreatedAt:  r.CreatedAt,
-		VoteCount:  r.VoteCount,
-		Voted:      r.Voted,
+		ID:             r.ID,
+		BookID:         r.BookID,
+		ProposedBy:     r.ProposedBy,
+		ProposedByName: r.ProposedByName,
+		Status:         string(r.Status),
+		CreatedAt:      r.CreatedAt,
+		VoteCount:      r.VoteCount,
+		Voted:          r.Voted,
 	}
 	if r.Pitch.Valid {
 		pitch := r.Pitch.String

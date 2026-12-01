@@ -3,6 +3,7 @@ package attendance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ type fakeStore struct {
 
 const existingMeeting = 4
 
+// memberName is the display name the fake gives member id.
+func memberName(id int64) string { return fmt.Sprintf("Member %d", id) }
+
 func activeMember(userID int64) bool { return userID == 1 || userID == 7 || userID == 8 }
 
 func (f *fakeStore) Confirm(_ context.Context, meetingID, userID, adminID int64) (Attendance, error) {
@@ -48,7 +52,7 @@ func (f *fakeStore) Confirm(_ context.Context, meetingID, userID, adminID int64)
 		}
 	}
 	f.nextID++
-	a := Attendance{ID: f.nextID, MeetingID: meetingID, UserID: userID, ConfirmedBy: adminID, ConfirmedAt: confirmedAt}
+	a := Attendance{ID: f.nextID, MeetingID: meetingID, UserID: userID, UserName: memberName(userID), ConfirmedBy: adminID, ConfirmedAt: confirmedAt}
 	f.attendances = append(f.attendances, a)
 	return a, nil
 }

@@ -70,10 +70,11 @@ func (s *PgStore) Confirm(ctx context.Context, meetingID, userID, adminID int64)
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 		// Already confirmed: return it as it is and award nothing.
-		row, err = qtx.GetAttendance(ctx, attendancedb.GetAttendanceParams{MeetingID: meetingID, UserID: userID})
+		existing, err := qtx.GetAttendance(ctx, attendancedb.GetAttendanceParams{MeetingID: meetingID, UserID: userID})
 		if err != nil {
 			return Attendance{}, fmt.Errorf("select existing attendance: %w", err)
 		}
+		row = attendancedb.CreateAttendanceIfAbsentRow(existing)
 	default:
 		return Attendance{}, fmt.Errorf("insert attendance: %w", err)
 	}
@@ -143,7 +144,7 @@ func (s *PgStore) List(ctx context.Context, meetingID int64) ([]Attendance, erro
 	}
 	attendances := make([]Attendance, len(rows))
 	for i, r := range rows {
-		attendances[i] = toAttendance(r)
+		attendances[i] = toAttendance(attendancedb.CreateAttendanceIfAbsentRow(r))
 	}
 	return attendances, nil
 }
@@ -161,11 +162,14 @@ func lockMeeting(ctx context.Context, q *attendancedb.Queries, meetingID int64) 
 	return nil
 }
 
-func toAttendance(r attendancedb.Attendance) Attendance {
+// toAttendance maps a query row. The three attendance queries return the
+// same columns, so their row types convert to this one.
+func toAttendance(r attendancedb.CreateAttendanceIfAbsentRow) Attendance {
 	return Attendance{
 		ID:          r.ID,
 		MeetingID:   r.MeetingID,
 		UserID:      r.UserID,
+		UserName:    r.UserName,
 		ConfirmedBy: r.ConfirmedBy,
 		ConfirmedAt: r.ConfirmedAt,
 	}

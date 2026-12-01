@@ -38,7 +38,7 @@ func serve(mux *http.ServeMux, method, path string) *httptest.ResponseRecorder {
 	return w
 }
 
-const attendance7JSON = `{"id":"1","meeting_id":"4","user_id":"7","confirmed_by":"1","confirmed_at":"2026-12-10T23:30:00Z"}`
+const attendance7JSON = `{"id":"1","meeting_id":"4","user_id":"7","user_display_name":"Member 7","confirmed_by":"1","confirmed_at":"2026-12-10T23:30:00Z"}`
 
 func wantBody(t *testing.T, w *httptest.ResponseRecorder, status int, body string) {
 	t.Helper()

@@ -98,7 +98,8 @@ func (q *Queries) GetProposalStatusForShare(ctx context.Context, id int64) (Prop
 }
 
 const getProposalWithVotes = `-- name: GetProposalWithVotes :one
-select p.id, p.book_id, p.proposed_by, p.status, p.pitch, p.created_at,
+select p.id, p.book_id, p.proposed_by, pu.display_name as proposed_by_name,
+       p.status, p.pitch, p.created_at,
        (select count(*)
         from votes v
         join users u on u.id = v.user_id and u.deleted_at is null
@@ -108,6 +109,7 @@ select p.id, p.book_id, p.proposed_by, p.status, p.pitch, p.created_at,
                where v.proposal_id = p.id
                  and v.user_id = $1)::boolean as voted
 from proposals p
+join users pu on pu.id = p.proposed_by
 where p.id = $2
 `
 
@@ -117,18 +119,21 @@ type GetProposalWithVotesParams struct {
 }
 
 type GetProposalWithVotesRow struct {
-	ID         int64
-	BookID     int64
-	ProposedBy int64
-	Status     ProposalStatus
-	Pitch      pgtype.Text
-	CreatedAt  time.Time
-	VoteCount  int64
-	Voted      bool
+	ID             int64
+	BookID         int64
+	ProposedBy     int64
+	ProposedByName string
+	Status         ProposalStatus
+	Pitch          pgtype.Text
+	CreatedAt      time.Time
+	VoteCount      int64
+	Voted          bool
 }
 
 // vote_count follows the proposal_vote_counts rule (removed members' votes do
 // not count) but for a proposal in any status, so a closed one keeps its tally.
+// The proposer's name is joined with no deleted_at filter: a removed member's
+// proposals keep their name.
 func (q *Queries) GetProposalWithVotes(ctx context.Context, arg GetProposalWithVotesParams) (GetProposalWithVotesRow, error) {
 	row := q.db.QueryRow(ctx, getProposalWithVotes, arg.CallerID, arg.ID)
 	var i GetProposalWithVotesRow
@@ -136,6 +141,7 @@ func (q *Queries) GetProposalWithVotes(ctx context.Context, arg GetProposalWithV
 		&i.ID,
 		&i.BookID,
 		&i.ProposedBy,
+		&i.ProposedByName,
 		&i.Status,
 		&i.Pitch,
 		&i.CreatedAt,

@@ -423,7 +423,10 @@ tested (`TestCreateDuplicateKeepsOriginal`, `TestCreateRouteDuplicate`).
 **Suggested fix:** Reword the comment, for example "or returns the book's
 existing open proposal with callerID's vote added (created false)". No
 behavior change. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-01 by /audit independent (scope: current,
+Feature 18, target f62eb6d): still open; P3 stands. Feature 18 edited this
+file (the new `ProposedByName` field) but not the comment, which now sits at
+proposal.go:81-82 and still says "unchanged (created false)".
 
 ### F-18 [P3] open - Reading store database calls run without a deadline
 
@@ -522,7 +525,10 @@ already built. Feature 7 replaced the matching "revisit in Feature 7" comment
 in `internal/proposal/store.go` but missed this one. Comment drift only.
 **Suggested fix:** Reword to "moves a proposal to status, as picking or
 finishing a reading does". Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-01 by /audit independent (scope: current,
+Feature 18, target f62eb6d): still open; P3 stands. Feature 18 edited this
+file (the fake's `memberName`) but not the comment, now at
+proposal_test.go:57.
 
 ### F-23 [P3] open - Meeting store database calls run without a deadline
 
@@ -636,6 +642,18 @@ seen after each call: +10, nothing, -10 with `reverses_event_id` set to the
 award's id, nothing, then a new +10 for a new attendance id. Then close.
 Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-27 by /audit (scope: current; all lenses, builder session): still open. Partial evidence exists that the earlier review could not see: during `/implement` the builder ran the feature's SQL statements by hand in `psql` against the local Compose database, inside one transaction that was rolled back (`LockMeeting`, `ActiveUserExists`, `CreateAttendanceIfAbsent`, `InsertAward`, `DeleteAttendance`, `InsertReversal`). Observed: the award row +10; a second `CreateAttendanceIfAbsent` returned no row and `confirmed_by` kept its first value; the delete returned the attendance id; `InsertReversal` wrote -10 with `reverses_event_id` set to the award's id; a second `InsertReversal` wrote nothing; the two rows summed to 0; nothing remained after the rollback. That confirms the SQL and the `on conflict (reverses_event_id)` arbiter. It does not cover `PgStore` (transaction wiring, the `pgx.ErrNoRows` branches, the rollback when `Award` or `Reverse` reports false) or the HTTP routes, which have still never run against a database. The suggested API run remains the way to close this.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 18,
+target f62eb6d): still open, slightly wider; P2 stands. Feature 18 rewrote
+the statement at the centre of this entry: `CreateAttendanceIfAbsent` is now
+a `with ... returning` CTE joined to `users` (internal/attendance/queries.sql:12-25),
+and `Confirm` converts the `GetAttendance` row type on the already-confirmed
+path (store.go:73-77). So the builder's hand-run SQL recorded above no longer
+matches the shipped insert text. By reading, the behaviour is kept: a conflict
+makes the CTE return no row, the inner join then yields no row, and pgx
+reports `pgx.ErrNoRows` as before; a new row always joins, because
+`attendances.user_id` is `not null references users (id)` and no query
+hard-deletes a user. The reviewer did not start a server or query the
+database. See F-47.
 
 ### F-27 [P3] open - Attendance store database calls run without a deadline
 
@@ -655,7 +673,11 @@ a stalled database.
 preferably once in shared middleware or the server (a request-scoped
 `context.WithTimeout` with `defer cancel()`), so every store is covered.
 Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-01 by /audit independent (scope: current,
+Feature 18, target f62eb6d): still open; P3 stands. `Confirm` (store.go:30),
+`Unconfirm` (:92) and `List` (:134, :141) still use the bare request context.
+Feature 18 adds one primary-key join to `users` inside the same statements,
+with no new lock and no new statement.
 
 ### F-28 [P3] unverified - A confirm can deadlock with a concurrent admin change to the same member
 
@@ -1201,3 +1223,49 @@ that member's five fields) and with the token of a member removed afterwards
 (expect `401`). Record the result here, then close. Current requirement lost:
 None.
 **Resolution:**
+
+### F-47 [P3] open - The member-name joins have no automated or recorded run, and the spec's promised note is missing
+
+**File:** internal/attendance/queries.sql:12
+**Found:** 2026-12-01 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The spec's Testing section says `/implement` "checks each
+changed query once against the local database with `explain` if the database
+is up ... and otherwise states plainly that the SQL was verified by reading
+only". Every step is checked and the status is `verified`, but the spec
+records neither. The unit tests run fakes that invent the name
+(`memberName` in the proposal and attendance tests, literals in the library
+test), so they prove the JSON field and its position, not where the name
+comes from. Not executed by any test or recorded run:
+- `CreateAttendanceIfAbsent`, rewritten as a `with ... returning` CTE joined
+  to `users` (internal/attendance/queries.sql:12-25). `PgStore.Confirm`
+  depends on it still returning no row on a conflict (store.go:71);
+- `GetAttendance` and `ListAttendancesByMeeting` (queries.sql:27, :44);
+- `GetProposalWithVotes` (internal/proposal/queries.sql:18-35), behind
+  create, get, vote and unvote;
+- `ListLibraryEntries` (internal/library/queries.sql:34);
+- the three store mappings (attendance/store.go:167, proposal/store.go:195,
+  library/store.go:50).
+
+A smaller gap in the same area: step 3 asks for the name "on every item of
+the list", and `TestListRoute` (internal/attendance/handler_test.go:87) lists
+one attendance, so it cannot show two items carrying different names. The
+library test does this with two entries.
+
+The independent reviewer did not start the server or query the database. By
+reading, no defect was found: each join is an inner join on a `not null`
+foreign key to `users` (00001_initial_schema.sql:96, :170) and no query
+hard-deletes a user, so no row can be dropped; `display_name` is `not null`,
+so sqlc generates a plain `string`; the generated SQL matches each
+`queries.sql`, and the generated diff is limited to the three expected
+packages; the join alias is the proposer or attendee, never the caller or
+`confirmed_by`; and a conflict in the CTE yields zero joined rows, which pgx
+reports as `pgx.ErrNoRows`, the same signal as before. Low risk: the change
+is additive and a wrong join would show as a `500` or a wrong name, not data
+loss. Same gap class as F-26, F-34, F-38 and F-46.
+**Suggested fix:** No code change required. Against a local stack built from
+this commit, confirm a member twice (expect the attendee's name both times
+and one XP award), list the meeting's attendances, and read one proposal and
+the library; record the result here or in the spec, or record that the SQL
+was verified by reading only. Optionally seed a second attendance in
+`TestListRoute`. Current requirement lost: None.
+**Resolution:** 2026-12-01 (builder, evidence only; status unchanged): before the checkpoint, each of the five changed queries was planned with `explain (costs off)` through psql against the local Compose database, with literal parameters; all five planned without error, no rows were read and nothing was inserted. This shows the statements parse and resolve against the real schema. It does not execute them, and the endpoints have not been called on a running server.

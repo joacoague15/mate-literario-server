@@ -7,6 +7,7 @@ package attendancedb
 
 import (
 	"context"
+	"time"
 )
 
 const activeUserExists = `-- name: ActiveUserExists :one
@@ -21,10 +22,15 @@ func (q *Queries) ActiveUserExists(ctx context.Context, id int64) (bool, error) 
 }
 
 const createAttendanceIfAbsent = `-- name: CreateAttendanceIfAbsent :one
-insert into attendances (meeting_id, user_id, confirmed_by)
-values ($1, $2, $3)
-on conflict (meeting_id, user_id) do nothing
-returning id, meeting_id, user_id, confirmed_by, confirmed_at
+with a as (
+    insert into attendances (meeting_id, user_id, confirmed_by)
+    values ($1, $2, $3)
+    on conflict (meeting_id, user_id) do nothing
+    returning id, meeting_id, user_id, confirmed_by, confirmed_at
+)
+select a.id, a.meeting_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
+from a
+join users u on u.id = a.user_id
 `
 
 type CreateAttendanceIfAbsentParams struct {
@@ -33,14 +39,27 @@ type CreateAttendanceIfAbsentParams struct {
 	ConfirmedBy int64
 }
 
+type CreateAttendanceIfAbsentRow struct {
+	ID          int64
+	MeetingID   int64
+	UserID      int64
+	UserName    string
+	ConfirmedBy int64
+	ConfirmedAt time.Time
+}
+
 // Returns no row when the member is already confirmed for this meeting.
-func (q *Queries) CreateAttendanceIfAbsent(ctx context.Context, arg CreateAttendanceIfAbsentParams) (Attendance, error) {
+// The attendee's name comes back with the attendance. The name joins in this
+// file have no deleted_at filter: a removed member's attendances keep their
+// name.
+func (q *Queries) CreateAttendanceIfAbsent(ctx context.Context, arg CreateAttendanceIfAbsentParams) (CreateAttendanceIfAbsentRow, error) {
 	row := q.db.QueryRow(ctx, createAttendanceIfAbsent, arg.MeetingID, arg.UserID, arg.ConfirmedBy)
-	var i Attendance
+	var i CreateAttendanceIfAbsentRow
 	err := row.Scan(
 		&i.ID,
 		&i.MeetingID,
 		&i.UserID,
+		&i.UserName,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
 	)
@@ -68,10 +87,11 @@ func (q *Queries) DeleteAttendance(ctx context.Context, arg DeleteAttendancePara
 }
 
 const getAttendance = `-- name: GetAttendance :one
-select id, meeting_id, user_id, confirmed_by, confirmed_at
-from attendances
-where meeting_id = $1
-  and user_id = $2
+select a.id, a.meeting_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
+from attendances a
+join users u on u.id = a.user_id
+where a.meeting_id = $1
+  and a.user_id = $2
 `
 
 type GetAttendanceParams struct {
@@ -79,13 +99,23 @@ type GetAttendanceParams struct {
 	UserID    int64
 }
 
-func (q *Queries) GetAttendance(ctx context.Context, arg GetAttendanceParams) (Attendance, error) {
+type GetAttendanceRow struct {
+	ID          int64
+	MeetingID   int64
+	UserID      int64
+	UserName    string
+	ConfirmedBy int64
+	ConfirmedAt time.Time
+}
+
+func (q *Queries) GetAttendance(ctx context.Context, arg GetAttendanceParams) (GetAttendanceRow, error) {
 	row := q.db.QueryRow(ctx, getAttendance, arg.MeetingID, arg.UserID)
-	var i Attendance
+	var i GetAttendanceRow
 	err := row.Scan(
 		&i.ID,
 		&i.MeetingID,
 		&i.UserID,
+		&i.UserName,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
 	)
@@ -93,25 +123,36 @@ func (q *Queries) GetAttendance(ctx context.Context, arg GetAttendanceParams) (A
 }
 
 const listAttendancesByMeeting = `-- name: ListAttendancesByMeeting :many
-select id, meeting_id, user_id, confirmed_by, confirmed_at
-from attendances
-where meeting_id = $1
-order by user_id
+select a.id, a.meeting_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
+from attendances a
+join users u on u.id = a.user_id
+where a.meeting_id = $1
+order by a.user_id
 `
 
-func (q *Queries) ListAttendancesByMeeting(ctx context.Context, meetingID int64) ([]Attendance, error) {
+type ListAttendancesByMeetingRow struct {
+	ID          int64
+	MeetingID   int64
+	UserID      int64
+	UserName    string
+	ConfirmedBy int64
+	ConfirmedAt time.Time
+}
+
+func (q *Queries) ListAttendancesByMeeting(ctx context.Context, meetingID int64) ([]ListAttendancesByMeetingRow, error) {
 	rows, err := q.db.Query(ctx, listAttendancesByMeeting, meetingID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Attendance
+	var items []ListAttendancesByMeetingRow
 	for rows.Next() {
-		var i Attendance
+		var i ListAttendancesByMeetingRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.MeetingID,
 			&i.UserID,
+			&i.UserName,
 			&i.ConfirmedBy,
 			&i.ConfirmedAt,
 		); err != nil {

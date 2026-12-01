@@ -18,7 +18,10 @@ for share;
 -- name: GetProposalWithVotes :one
 -- vote_count follows the proposal_vote_counts rule (removed members' votes do
 -- not count) but for a proposal in any status, so a closed one keeps its tally.
-select p.id, p.book_id, p.proposed_by, p.status, p.pitch, p.created_at,
+-- The proposer's name is joined with no deleted_at filter: a removed member's
+-- proposals keep their name.
+select p.id, p.book_id, p.proposed_by, pu.display_name as proposed_by_name,
+       p.status, p.pitch, p.created_at,
        (select count(*)
         from votes v
         join users u on u.id = v.user_id and u.deleted_at is null
@@ -28,6 +31,7 @@ select p.id, p.book_id, p.proposed_by, p.status, p.pitch, p.created_at,
                where v.proposal_id = p.id
                  and v.user_id = sqlc.arg(caller_id))::boolean as voted
 from proposals p
+join users pu on pu.id = p.proposed_by
 where p.id = sqlc.arg(id);
 
 -- name: GetProposalStatusForShare :one

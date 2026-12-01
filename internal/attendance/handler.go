@@ -35,6 +35,7 @@ type attendanceResponse struct {
 	ID          string `json:"id"`
 	MeetingID   string `json:"meeting_id"`
 	UserID      string `json:"user_id"`
+	UserName    string `json:"user_display_name"`
 	ConfirmedBy string `json:"confirmed_by"`
 	ConfirmedAt string `json:"confirmed_at"`
 }
@@ -146,6 +147,7 @@ func toAttendanceResponse(a Attendance) attendanceResponse {
 		ID:          strconv.FormatInt(a.ID, 10),
 		MeetingID:   strconv.FormatInt(a.MeetingID, 10),
 		UserID:      strconv.FormatInt(a.UserID, 10),
+		UserName:    a.UserName,
 		ConfirmedBy: strconv.FormatInt(a.ConfirmedBy, 10),
 		ConfirmedAt: a.ConfirmedAt.UTC().Format(time.RFC3339),
 	}

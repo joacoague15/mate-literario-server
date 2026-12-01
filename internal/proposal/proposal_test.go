@@ -3,6 +3,7 @@ package proposal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -36,8 +37,13 @@ func newFakeStore(bookIDs ...int64) *fakeStore {
 	return f
 }
 
-// readFor fills the vote fields the way GetProposalWithVotes does.
+// memberName is the display name the fake gives member id.
+func memberName(id int64) string { return fmt.Sprintf("Member %d", id) }
+
+// readFor fills the proposer's name and the vote fields the way
+// GetProposalWithVotes does.
 func (f *fakeStore) readFor(p Proposal, callerID int64) Proposal {
+	p.ProposedByName = memberName(p.ProposedBy)
 	p.VoteCount = 0
 	for k := range f.votes {
 		if k[0] == p.ID {

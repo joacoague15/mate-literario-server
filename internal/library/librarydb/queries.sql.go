@@ -15,6 +15,7 @@ import (
 const listLibraryEntries = `-- name: ListLibraryEntries :many
 select p.id          as proposal_id,
        p.proposed_by,
+       pu.display_name as proposed_by_name,
        p.status,
        p.pitch,
        p.created_at  as proposal_created_at,
@@ -38,6 +39,7 @@ select p.id          as proposal_id,
                  and v.user_id = $1)::boolean as voted
 from proposals p
 join books b on b.id = p.book_id
+join users pu on pu.id = p.proposed_by
 left join club_readings r on r.proposal_id = p.id
 where p.status = $2::proposal_status
   and ($3::bigint = 0 or p.id < $3::bigint)
@@ -55,6 +57,7 @@ type ListLibraryEntriesParams struct {
 type ListLibraryEntriesRow struct {
 	ProposalID        int64
 	ProposedBy        int64
+	ProposedByName    string
 	Status            ProposalStatus
 	Pitch             pgtype.Text
 	ProposalCreatedAt time.Time
@@ -76,7 +79,8 @@ type ListLibraryEntriesRow struct {
 // the first page. The reading columns are null when the proposal has no
 // club_readings row, which is every reading_proposal. vote_count and voted
 // follow GetProposalWithVotes in internal/proposal/queries.sql: removed
-// members' votes do not count.
+// members' votes do not count. The proposer's name is joined with no
+// deleted_at filter: a removed member's proposals keep their name.
 func (q *Queries) ListLibraryEntries(ctx context.Context, arg ListLibraryEntriesParams) ([]ListLibraryEntriesRow, error) {
 	rows, err := q.db.Query(ctx, listLibraryEntries,
 		arg.CallerID,
@@ -94,6 +98,7 @@ func (q *Queries) ListLibraryEntries(ctx context.Context, arg ListLibraryEntries
 		if err := rows.Scan(
 			&i.ProposalID,
 			&i.ProposedBy,
+			&i.ProposedByName,
 			&i.Status,
 			&i.Pitch,
 			&i.ProposalCreatedAt,

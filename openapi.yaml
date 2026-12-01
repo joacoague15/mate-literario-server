@@ -1576,7 +1576,7 @@ components:
 
     Proposal:
       type: object
-      required: [id, book_id, proposed_by, status, pitch, created_at, vote_count, voted]
+      required: [id, book_id, proposed_by, proposed_by_display_name, status, pitch, created_at, vote_count, voted]
       properties:
         id: { type: string, examples: ["5"] }
         book_id: { type: string, examples: ["12"] }
@@ -1584,6 +1584,14 @@ components:
           type: string
           description: Id of the member who proposed the book (who may since have been removed).
           examples: ["3"]
+        proposed_by_display_name:
+          type: string
+          description: |
+            Current display name of the member in `proposed_by`, never empty.
+            A removed member keeps their name here. It is always the
+            proposer's name, never the caller's. Member-entered plain text;
+            render as text, never as HTML.
+          examples: [Ana]
         status:
           type: string
           enum: [reading_proposal, currently_reading, already_read]
@@ -1767,7 +1775,7 @@ components:
     Attendance:
       type: object
       description: An admin's confirmation that a member came to a meeting.
-      required: [id, meeting_id, user_id, confirmed_by, confirmed_at]
+      required: [id, meeting_id, user_id, user_display_name, confirmed_by, confirmed_at]
       properties:
         id:
           type: string
@@ -1778,6 +1786,14 @@ components:
           type: string
           description: Id of the member who attended (who may since have been removed).
           examples: ["7"]
+        user_display_name:
+          type: string
+          description: |
+            Current display name of the member in `user_id`, never empty. A
+            removed member keeps their name here. It is always the attendee's
+            name, never the confirming admin's. Member-entered plain text;
+            render as text, never as HTML.
+          examples: [Ana]
         confirmed_by:
           type: string
           description: Id of the admin who confirmed the attendance (who may since have been removed).

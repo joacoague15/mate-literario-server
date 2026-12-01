@@ -39,11 +39,14 @@ type Proposal struct {
 	ID         int64
 	BookID     int64
 	ProposedBy int64
-	Status     string  // a proposal_status enum value
-	Pitch      *string // nil when the proposer gave none
-	CreatedAt  time.Time
-	VoteCount  int64 // votes from members who are not removed
-	Voted      bool  // whether the caller has voted
+	// ProposedByName is the proposer's current display name, kept even
+	// after the member is removed.
+	ProposedByName string
+	Status         string  // a proposal_status enum value
+	Pitch          *string // nil when the proposer gave none
+	CreatedAt      time.Time
+	VoteCount      int64 // votes from members who are not removed
+	Voted          bool  // whether the caller has voted
 }
 
 // Store persists proposals.

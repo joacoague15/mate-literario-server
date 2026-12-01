@@ -24,9 +24,12 @@ var (
 
 // Attendance means an admin confirmed that a member came to a meeting.
 type Attendance struct {
-	ID          int64
-	MeetingID   int64
-	UserID      int64
+	ID        int64
+	MeetingID int64
+	UserID    int64
+	// UserName is the attendee's current display name, kept even after the
+	// member is removed.
+	UserName    string
 	ConfirmedBy int64
 	ConfirmedAt time.Time
 }

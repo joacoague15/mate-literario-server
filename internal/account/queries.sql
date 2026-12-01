@@ -43,6 +43,12 @@ where is_admin
 order by id
 for update;
 
+-- name: GetActiveUser :one
+select id, email, display_name, is_admin, created_at
+from users
+where id = $1
+  and deleted_at is null;
+
 -- name: GetActiveUserForUpdate :one
 select id, email, display_name, is_admin, created_at
 from users

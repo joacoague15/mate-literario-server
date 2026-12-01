@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -225,6 +226,142 @@ func TestMemberRoutes(t *testing.T) {
 			for _, want := range tt.wantBody {
 				if !strings.Contains(body, want) {
 					t.Errorf("body = %s, want it to contain %s", body, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCurrentMemberRoute(t *testing.T) {
+	type env struct {
+		f   *memberFixture
+		mux *http.ServeMux
+	}
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		token      func(e env) string // empty means no Authorization header
+		before     func(t *testing.T, e env)
+		wantStatus int
+		wantCode   string   // error code, for error responses
+		wantBody   []string // substrings of a success body
+		notInBody  []string
+	}{
+		{
+			name: "a member gets their own account", method: "GET", path: "/v1/users/me",
+			token:      func(e env) string { return e.f.ana.Token },
+			wantStatus: http.StatusOK,
+			wantBody:   []string{`"id":"`, `"email":"ana@example.com"`, `"display_name":"ana@example.com"`, `"is_admin":false`, `"created_at":"`},
+			notInBody:  []string{"admin@example.com", "beto@example.com", "password", "token"},
+		},
+		{
+			name: "an admin gets is_admin true", method: "GET", path: "/v1/users/me",
+			token:      func(e env) string { return e.f.admin.Token },
+			wantStatus: http.StatusOK,
+			wantBody:   []string{`"email":"admin@example.com"`, `"is_admin":true`},
+			notInBody:  []string{"ana@example.com"},
+		},
+		{
+			name: "no token", method: "GET", path: "/v1/users/me",
+			token:      func(env) string { return "" },
+			wantStatus: http.StatusUnauthorized, wantCode: "unauthenticated",
+		},
+		{
+			name: "unknown token", method: "GET", path: "/v1/users/me",
+			token:      func(env) string { return "not-a-real-token" },
+			wantStatus: http.StatusUnauthorized, wantCode: "unauthenticated",
+		},
+		{
+			name: "logged-out token", method: "GET", path: "/v1/users/me",
+			token: func(e env) string { return e.f.ana.Token },
+			before: func(t *testing.T, e env) {
+				if err := e.f.svc.LogOut(context.Background(), e.f.anaID); err != nil {
+					t.Fatalf("LogOut() error = %v", err)
+				}
+			},
+			wantStatus: http.StatusUnauthorized, wantCode: "unauthenticated",
+		},
+		{
+			name: "removed member's token", method: "GET", path: "/v1/users/me",
+			token:      func(e env) string { return e.f.ana.Token },
+			before:     func(t *testing.T, e env) { e.f.store.remove(t, e.f.ana.User.ID) },
+			wantStatus: http.StatusUnauthorized, wantCode: "unauthenticated",
+		},
+		{
+			name: "member removed between the token check and the lookup", method: "GET", path: "/v1/users/me",
+			token: func(e env) string { return e.f.ana.Token },
+			before: func(t *testing.T, e env) {
+				e.f.store.beforeGetUser = func() { e.f.store.remove(t, e.f.ana.User.ID) }
+			},
+			wantStatus: http.StatusUnauthorized, wantCode: "unauthenticated",
+		},
+		{
+			name: "store failure", method: "GET", path: "/v1/users/me",
+			token:      func(e env) string { return e.f.ana.Token },
+			before:     func(_ *testing.T, e env) { e.f.store.getUserErr = errors.New("connection reset") },
+			wantStatus: http.StatusInternalServerError, wantCode: "internal",
+			notInBody: []string{"connection reset"},
+		},
+		{
+			name: "POST is not routed", method: "POST", path: "/v1/users/me",
+			token:      func(e env) string { return e.f.ana.Token },
+			wantStatus: http.StatusNotFound,
+			notInBody:  []string{"ana@example.com"},
+		},
+		{
+			name: "me is not an id on the profile path", method: "GET", path: "/v1/users/me/profile",
+			token:      func(e env) string { return e.f.ana.Token },
+			wantStatus: http.StatusNotFound,
+			notInBody:  []string{"ana@example.com"},
+		},
+		{
+			name: "DELETE still treats me as a malformed id", method: "DELETE", path: "/v1/users/me",
+			token:      func(e env) string { return e.f.admin.Token },
+			wantStatus: http.StatusNotFound, wantCode: "not_found",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newMemberFixture(t)
+			mux := http.NewServeMux()
+			NewHandler(f.svc, slog.New(slog.NewTextHandler(io.Discard, nil))).Register(mux)
+			// Like the server's catch-all: without it the mux answers 405
+			// for a known path with another method.
+			mux.HandleFunc("/", http.NotFound)
+			e := env{f: f, mux: mux}
+			if tt.before != nil {
+				tt.before(t, e)
+			}
+
+			r := httptest.NewRequest(tt.method, tt.path, nil)
+			if tok := tt.token(e); tok != "" {
+				r.Header.Set("Authorization", "Bearer "+tok)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (body %s)", w.Code, tt.wantStatus, w.Body.String())
+			}
+			body := w.Body.String()
+			if tt.wantCode != "" && !strings.Contains(body, `"code":"`+tt.wantCode+`"`) {
+				t.Errorf("body = %s, want error code %q", body, tt.wantCode)
+			}
+			if tt.wantStatus == http.StatusUnauthorized {
+				if got := w.Header().Get("WWW-Authenticate"); got != "Bearer" {
+					t.Errorf("WWW-Authenticate = %q, want Bearer", got)
+				}
+			}
+			for _, want := range tt.wantBody {
+				if !strings.Contains(body, want) {
+					t.Errorf("body = %s, want it to contain %s", body, want)
+				}
+			}
+			for _, bad := range tt.notInBody {
+				if strings.Contains(body, bad) {
+					t.Errorf("body = %s, must not contain %s", body, bad)
 				}
 			}
 		})

@@ -205,7 +205,8 @@ paths:
         same shape as log in. The new member is never an admin. Email
         uniqueness ignores case, and the email of a removed member stays
         taken. The input rules are checked before the email is looked up, so
-        a taken email with another invalid field is answered with `422`.
+        a taken email with another invalid field is answered with `422`. The
+        `user` object can be fetched again later with `getCurrentMember`.
       requestBody:
         required: true
         content:
@@ -259,7 +260,8 @@ paths:
         Public. Each log in creates a new, independent session; earlier ones
         stay valid. The email is matched ignoring case and surrounding spaces.
         Only an empty email or password is a `422`; every other failure is
-        the same `401`.
+        the same `401`. The `user` object can be fetched again later with
+        `getCurrentMember`.
       requestBody:
         required: true
         content:
@@ -299,6 +301,37 @@ paths:
       responses:
         "204":
           description: Session ended. The token no longer works.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/users/me:
+    get:
+      tags: [Accounts]
+      operationId: getCurrentMember
+      summary: View the signed-in member
+      description: |
+        Any member. Returns the caller's own account, the same `user` object
+        that sign up and log in return. The caller is taken only from the
+        token; the request has no id, no parameters, and no body. Use it to
+        restore a session from a stored token and to learn whether the member
+        is an admin. The values are read on each call, so an admin flag
+        granted or revoked by someone else shows on the next call.
+
+        The email is returned only to its owner; this operation never returns
+        another member's account. For XP, level, and meetings attended, call
+        `getProfile` with the returned `id`. `me` works only on this path: it
+        is not accepted in place of an id anywhere else.
+
+        A token whose member has been removed is answered with `401`, like
+        any other token that no longer works.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The caller's account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "500": { $ref: "#/components/responses/Internal" }
 

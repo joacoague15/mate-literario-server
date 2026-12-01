@@ -28,6 +28,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/users", h.signUp)
 	mux.HandleFunc("POST /v1/sessions", h.logIn)
 	mux.Handle("DELETE /v1/sessions/current", h.RequireAuth(http.HandlerFunc(h.logOut)))
+	mux.Handle("GET /v1/users/me", h.RequireAuth(http.HandlerFunc(h.currentMember)))
 
 	mux.Handle("GET /v1/users", h.RequireAuth(http.HandlerFunc(h.listMembers)))
 	mux.Handle("PUT /v1/users/{id}/admin", h.RequireAuth(http.HandlerFunc(h.grantAdmin)))
@@ -128,6 +129,23 @@ func (h *Handler) logOut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) currentMember(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.identity(w, r)
+	if !ok {
+		return
+	}
+	user, err := h.svc.CurrentMember(r.Context(), id)
+	if errors.Is(err, ErrUnauthenticated) {
+		writeUnauthenticated(w)
+		return
+	}
+	if err != nil {
+		h.internalError(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, toUserResponse(user))
 }
 
 func (h *Handler) listMembers(w http.ResponseWriter, r *http.Request) {

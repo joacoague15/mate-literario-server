@@ -75,6 +75,8 @@ type Store interface {
 	CreateUserWithSession(ctx context.Context, email, displayName, passwordHash string, tokenHash []byte) (User, error)
 	// GetActiveUserByEmail matches the email case-insensitively and skips removed members.
 	GetActiveUserByEmail(ctx context.Context, email string) (User, string, error)
+	// GetActiveUser returns ErrNotFound for a missing or removed member.
+	GetActiveUser(ctx context.Context, id int64) (User, error)
 	CreateSession(ctx context.Context, userID int64, tokenHash []byte) error
 	// GetSessionIdentity skips sessions of removed members.
 	GetSessionIdentity(ctx context.Context, tokenHash []byte) (Identity, error)
@@ -174,6 +176,19 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Identity, err
 		return Identity{}, fmt.Errorf("look up session: %w", err)
 	}
 	return id, nil
+}
+
+// CurrentMember returns the caller's own account, read fresh from the store.
+// A caller removed since their token was checked is no longer authenticated.
+func (s *Service) CurrentMember(ctx context.Context, id Identity) (User, error) {
+	user, err := s.store.GetActiveUser(ctx, id.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return User{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("look up current member: %w", err)
+	}
+	return user, nil
 }
 
 // LogOut ends the caller's current session only.

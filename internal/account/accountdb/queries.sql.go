@@ -71,6 +71,34 @@ func (q *Queries) DeleteSession(ctx context.Context, id int64) error {
 	return err
 }
 
+const getActiveUser = `-- name: GetActiveUser :one
+select id, email, display_name, is_admin, created_at
+from users
+where id = $1
+  and deleted_at is null
+`
+
+type GetActiveUserRow struct {
+	ID          int64
+	Email       string
+	DisplayName string
+	IsAdmin     bool
+	CreatedAt   time.Time
+}
+
+func (q *Queries) GetActiveUser(ctx context.Context, id int64) (GetActiveUserRow, error) {
+	row := q.db.QueryRow(ctx, getActiveUser, id)
+	var i GetActiveUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.IsAdmin,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getActiveUserByEmail = `-- name: GetActiveUserByEmail :one
 select id, email, password_hash, display_name, is_admin, created_at
 from users

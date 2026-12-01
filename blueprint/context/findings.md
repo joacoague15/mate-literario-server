@@ -48,6 +48,14 @@ File reference corrected from `store.go:244` (a diff line number) to
 `store.go:33`, the first store call; all five methods (store.go:32-113) use the
 bare request context. Re-examined again 2026-11-26 by /audit (scope:
 full): still open; unchanged.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 17,
+target 049f94a): still open, one call wider; P3 stands. The new
+`PgStore.GetActiveUser` (store.go:89-90) also runs on the bare request
+context. `GET /v1/users/me` therefore makes two unbounded single-row reads
+per request (the session lookup in `RequireAuth`, then the user lookup).
+Neither takes a row lock or opens a transaction, so a stalled database costs
+one pool connection per request and blocks no writer. The suggested fix is
+unchanged: one request-scoped or pool-level deadline covers it.
 
 ### F-06 [P3] open - Handler status mapping has no httptest coverage
 
@@ -121,6 +129,16 @@ set) and add two `TestMemberRoutes` cases (list and one change route) that
 assert `500`, code `internal`, and that the body does not contain the injected
 error text. No new dependency. Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open. `TestMemberRoutes` still has no store-failure case. The book package now has the equivalent test (`TestRoutesStoreError`), which can serve as the pattern.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 17,
+target 049f94a): still open; P3 stands. `TestMemberRoutes`
+(handler_test.go:78) still has no store-failure case. Feature 17's
+`TestCurrentMemberRoute` adds a "store failure" case (handler_test.go:300)
+that asserts `500`, code `internal`, and that the injected error text is not
+in the body, but only for `GET /v1/users/me`, whose handler calls
+`internalError` directly and never reaches the `writeServiceError` default
+branch (now handler.go:249). The injection it uses (`fakeStore.getUserErr`)
+is specific to `GetActiveUser`; the same pattern on `ListActiveUsers` and
+`ChangeMember` would close this.
 
 ### F-09 [P3] unverified - Admin lock and target lock are two statements, so lock order can invert
 
@@ -799,6 +817,21 @@ other pattern has a `files` segment, so no conflict exists at the target.
 The package's tests register only its own three routes, and the reviewer did
 not start the binary, so the combined registration was not executed in this
 pass.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 17,
+target 049f94a): still open; P3 stands. Feature 17 adds `GET /v1/users/me`
+(internal/account/handler.go:31), the first fixed segment under
+`/v1/users/` and the first `GET` there besides the profile route. All 37
+registered patterns were listed and read: `GET /v1/users/me` has two path
+segments after `/v1` and `GET /v1/users/{id}/profile` has three, and the
+other `/v1/users/{id}` patterns use `PUT` or `DELETE`, so no conflict
+exists at the target. `TestCurrentMemberRoute` registers the real account
+routes and confirms `DELETE /v1/users/me` still reaches `removeMember`. The
+copied pattern list in `TestRouteDoesNotConflictWithAccountRoutes`
+(internal/profile/handler_test.go:119-125) was not updated and now omits
+`GET /v1/users/me`, the one account pattern closest to the profile route,
+which shows the weakness this entry describes. The reviewer did not start
+the binary, and the spec records no live run, so the combined registration
+has not been executed for this target by anyone on record.
 
 ### F-33 [P3] open - Comment store database calls run without a deadline
 
@@ -1140,4 +1173,31 @@ reject a port that is not its own `strconv.Atoi` round trip within 1-65535,
 and reject an entry containing a byte above 0x7F ("write the host in its
 `xn--` form"). Add one table row for each to `TestLoad`. The IPv6 form can be
 left alone. Standard library only. Current requirement lost: None.
+**Resolution:**
+
+### F-46 [P3] open - The current-member query and its store mapping have no automated or recorded run
+
+**File:** internal/account/store.go:89
+**Found:** 2026-12-01 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The spec's Testing section says `/implement` "either runs
+the endpoint once against the local database if it is up, or states plainly
+that the SQL was verified by reading only". The spec has every step checked
+and status `verified`, but records neither. The unit tests run the service
+and the route against `fakeStore`, so the fake decides who is active. Not
+executed by any test or recorded run: `GetActiveUser` (queries.sql:46), the
+`pgx.ErrNoRows` to `ErrNotFound` mapping that turns a removed member into
+`401` (store.go:91), and the row-to-`User` mapping (store.go:97-103). The
+independent reviewer did not start the server or query the database. By
+reading, no defect was found: the query is `GetActiveUserForUpdate` without
+`for update`, as the spec requires; the generated SQL
+(accountdb/queries.sql.go:74-79) matches `queries.sql` and the generated diff
+contains only this query; the lookup is by primary key; and the mapping
+copies all five columns the same way `GetActiveUserByEmail` does. Low risk:
+the statement is a single-row read that mirrors an existing, used query. Same
+gap class as F-10, F-14, F-31 and F-34.
+**Suggested fix:** No code change. Call `GET /v1/users/me` once against a
+local stack built from this commit: with a member's token (expect `200` and
+that member's five fields) and with the token of a member removed afterwards
+(expect `401`). Record the result here, then close. Current requirement lost:
+None.
 **Resolution:**

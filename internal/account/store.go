@@ -85,6 +85,24 @@ func (s *PgStore) GetActiveUserByEmail(ctx context.Context, email string) (User,
 	}, row.PasswordHash, nil
 }
 
+// GetActiveUser returns the active member with this id.
+func (s *PgStore) GetActiveUser(ctx context.Context, id int64) (User, error) {
+	row, err := s.q.GetActiveUser(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("select user: %w", err)
+	}
+	return User{
+		ID:          row.ID,
+		Email:       row.Email,
+		DisplayName: row.DisplayName,
+		IsAdmin:     row.IsAdmin,
+		CreatedAt:   row.CreatedAt,
+	}, nil
+}
+
 // CreateSession stores a new session for the user.
 func (s *PgStore) CreateSession(ctx context.Context, userID int64, tokenHash []byte) error {
 	if _, err := s.q.CreateSession(ctx, accountdb.CreateSessionParams{UserID: userID, TokenHash: tokenHash}); err != nil {

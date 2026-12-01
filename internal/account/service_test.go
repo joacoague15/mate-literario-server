@@ -21,6 +21,12 @@ type fakeStore struct {
 	lastHash    string
 	lastToken   []byte
 	createCalls int
+
+	// beforeGetUser, when set, runs at the start of GetActiveUser. Tests use
+	// it to change the store between the token check and the lookup.
+	beforeGetUser func()
+	// getUserErr, when set, is returned by GetActiveUser.
+	getUserErr error
 }
 
 type fakeUser struct {
@@ -55,6 +61,31 @@ func (f *fakeStore) GetActiveUserByEmail(_ context.Context, email string) (User,
 		return User{}, "", ErrNotFound
 	}
 	return fu.user, fu.hash, nil
+}
+
+func (f *fakeStore) GetActiveUser(_ context.Context, id int64) (User, error) {
+	if f.beforeGetUser != nil {
+		f.beforeGetUser()
+	}
+	if f.getUserErr != nil {
+		return User{}, f.getUserErr
+	}
+	fu, ok := f.userByID(id)
+	if !ok || fu.deleted {
+		return User{}, ErrNotFound
+	}
+	return fu.user, nil
+}
+
+// remove marks a user as removed, as SoftDeleteUser does.
+func (f *fakeStore) remove(t *testing.T, id int64) {
+	t.Helper()
+	fu, ok := f.userByID(id)
+	if !ok {
+		t.Fatalf("remove: no user %d", id)
+	}
+	fu.deleted = true
+	f.users[strings.ToLower(fu.user.Email)] = fu
 }
 
 func (f *fakeStore) CreateSession(_ context.Context, userID int64, tokenHash []byte) error {
@@ -323,4 +354,66 @@ func TestAuthenticateAndLogOut(t *testing.T) {
 	if _, err := svc.Authenticate(ctx, "garbage"); !errors.Is(err, ErrUnauthenticated) {
 		t.Errorf("Authenticate(garbage) error = %v, want ErrUnauthenticated", err)
 	}
+}
+
+func TestCurrentMember(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a member gets their own account", func(t *testing.T) {
+		f := newMemberFixture(t)
+		got, err := f.svc.CurrentMember(ctx, f.anaID)
+		if err != nil {
+			t.Fatalf("CurrentMember() error = %v", err)
+		}
+		if got != f.ana.User {
+			t.Errorf("CurrentMember() = %+v, want %+v", got, f.ana.User)
+		}
+		if got.IsAdmin {
+			t.Error("a plain member is reported as admin")
+		}
+	})
+
+	t.Run("an admin is reported as admin", func(t *testing.T) {
+		f := newMemberFixture(t)
+		got, err := f.svc.CurrentMember(ctx, f.adminID)
+		if err != nil {
+			t.Fatalf("CurrentMember() error = %v", err)
+		}
+		if got.ID != f.admin.User.ID || !got.IsAdmin {
+			t.Errorf("CurrentMember() = %+v, want admin %d", got, f.admin.User.ID)
+		}
+	})
+
+	t.Run("the admin flag is read fresh, not taken from the identity", func(t *testing.T) {
+		f := newMemberFixture(t)
+		f.store.makeAdmin(t, f.ana.User.ID) // f.anaID still says IsAdmin false
+		got, err := f.svc.CurrentMember(ctx, f.anaID)
+		if err != nil {
+			t.Fatalf("CurrentMember() error = %v", err)
+		}
+		if !got.IsAdmin {
+			t.Error("CurrentMember() did not see the newly granted admin flag")
+		}
+	})
+
+	t.Run("a member removed after authenticating is unauthenticated", func(t *testing.T) {
+		f := newMemberFixture(t)
+		f.store.remove(t, f.ana.User.ID)
+		if _, err := f.svc.CurrentMember(ctx, f.anaID); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("CurrentMember() error = %v, want ErrUnauthenticated", err)
+		}
+	})
+
+	t.Run("a store failure is unexpected, not unauthenticated", func(t *testing.T) {
+		f := newMemberFixture(t)
+		boom := errors.New("connection reset")
+		f.store.getUserErr = boom
+		_, err := f.svc.CurrentMember(ctx, f.anaID)
+		if !errors.Is(err, boom) {
+			t.Fatalf("CurrentMember() error = %v, want it to wrap the store error", err)
+		}
+		if errors.Is(err, ErrUnauthenticated) {
+			t.Error("a store failure was reported as ErrUnauthenticated")
+		}
+	})
 }

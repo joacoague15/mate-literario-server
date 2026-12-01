@@ -31,9 +31,10 @@ type Server struct {
 	httpServer *http.Server
 }
 
-// New builds a server that listens on the given port. register, when not nil,
+// New builds a server that listens on the given port. allowedOrigins lists
+// the origins whose browser pages may call the API. register, when not nil,
 // adds the domain routes; the catch-all 404 is registered after it.
-func New(port int, logger *slog.Logger, db Pinger, register func(*http.ServeMux)) *Server {
+func New(port int, logger *slog.Logger, db Pinger, allowedOrigins []string, register func(*http.ServeMux)) *Server {
 	s := &Server{logger: logger, db: db}
 
 	mux := http.NewServeMux()
@@ -44,8 +45,10 @@ func New(port int, logger *slog.Logger, db Pinger, register func(*http.ServeMux)
 	}
 	mux.HandleFunc("/", handleNotFound)
 
-	// Outermost first: recovery, request id, request logging, then routes.
-	handler := recoverPanic(logger, requestID(logRequests(logger, mux)))
+	// Outermost first: recovery, request id, request logging, CORS, then
+	// routes. CORS sits inside the others so a preflight gets a request id
+	// and a log line, and an error response keeps its CORS headers.
+	handler := recoverPanic(logger, requestID(logRequests(logger, cors(allowedOrigins, mux))))
 
 	s.httpServer = &http.Server{
 		Addr:              ":" + strconv.Itoa(port),

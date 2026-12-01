@@ -108,6 +108,11 @@ to `.env`; Docker Compose reads it automatically.
   when one is missing, in production too. Book files live in a private
   Supabase Storage bucket; `SUPABASE_SERVICE_KEY` is the secret server-side
   key and must never be committed, logged, or sent to a client.
+- Optional setting: `CORS_ALLOWED_ORIGINS`, the comma-separated addresses of
+  the browser UI allowed to call the API, written exactly as a browser sends
+  them (for example `http://localhost:5173,https://club.example.com`). Empty
+  means none. The server refuses to start on a malformed entry. With
+  `go run .`, set it in the shell like the others.
 - psql into the database: `docker compose exec db psql -U mate -d mate_literario`
 
 First admin: sign-up never makes an admin, and only admins can grant admin.

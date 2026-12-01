@@ -86,5 +86,6 @@ func run(logger *slog.Logger) error {
 		ratings.Register(mux)
 		bookFiles.Register(mux)
 	}
-	return server.New(cfg.Port, logger, pool, register).Run(ctx)
+	logger.Info("cors allowed origins", "origins", cfg.CORSAllowedOrigins)
+	return server.New(cfg.Port, logger, pool, cfg.CORSAllowedOrigins, register).Run(ctx)
 }

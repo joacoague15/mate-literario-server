@@ -87,6 +87,21 @@ that calls `New(0, discardLogger, fakePinger, register)` and drives
 → 500 JSON with a non-empty `X-Request-Id`, and a client `X-Request-Id` that
 is not echoed back. No new dependency. Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open. `internal/server` still has no test file.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 16,
+target e4d4acf): still open, narrower; P3 stands. The package now has
+`cors_test.go`, which drives the full handler from `New`
+(`go test -cover ./internal/server/` reports 61.6%): `/healthz` 200, the
+catch-all `404 not_found`, and a non-empty `X-Request-Id` are now covered.
+Still untested: `/readyz` 200 and `503 not_ready`, `recoverPanic` (the JSON
+`500` and the `http.ErrAbortHandler` re-panic), and a client-sent
+`X-Request-Id` being replaced. Feature 16 adds one contract line that depends
+on the untested panic path: "a `500` written by `recoverPanic` keeps the CORS
+headers already set". It holds by reading (the CORS headers are set on the
+shared header map before the routes run, and `recoverPanic` writes through
+the same writer), but no test asserts it. When the panic case is added, send
+it with an allowed `Origin` and assert `Access-Control-Allow-Origin` on the
+`500`. The file reference moved: `handleReadyz` is now at server.go:105-113
+and the chain at :51.
 
 ### F-08 [P3] open - Member routes' 500 internal row has no handler test
 
@@ -1095,4 +1110,34 @@ about six lines and no new dependency. Then run `go test -race
 ./internal/bookfile/ ./internal/supabase/` on a Linux runner with a test
 whose `httptest` server answers 413 before reading the body. Current
 requirement lost: None.
+**Resolution:**
+
+### F-45 [P3] open - A few origin forms still pass validation but can never match a browser
+
+**File:** internal/config/config.go:97
+**Found:** 2026-12-01 by /audit independent (scope: current; lens: quality)
+**Why it matters:** The setting's stated purpose for rejecting entries is
+that "an entry in any other form could never match a request", and the server
+logs every accepted entry as allowed. `originProblem` still accepts some
+entries a browser never sends, because `url.Parse` keeps them unchanged and
+the rebuild check at :115 therefore passes:
+- a port with leading zeros or out of range (`http://localhost:080`,
+  `http://localhost:05173`, `http://localhost:99999`): the port is compared
+  only as the strings `80` and `443` (:118), and a browser sends the port as
+  a plain number;
+- a host with non-ASCII letters (`https://café.example.com`): a browser sends
+  the punycode form (`https://xn--caf-dma.example.com`);
+- an IPv6 host not in its shortest form (`http://[0:0:0:0:0:0:0:1]:5173`): a
+  browser sends `http://[::1]:5173`.
+
+In each case the server starts, logs the entry, and the UI is blocked with no
+server-side hint. Nothing is exposed: a wrong entry only ever allows less.
+Found by reading `net/url` behaviour; the reviewer could not add a test case
+to run it. Low impact: these are unlikely typos, and the fix for the operator
+is to correct the entry.
+**Suggested fix:** Optional. In `originProblem`, after the rebuild check:
+reject a port that is not its own `strconv.Atoi` round trip within 1-65535,
+and reject an entry containing a byte above 0x7F ("write the host in its
+`xn--` form"). Add one table row for each to `TestLoad`. The IPv6 form can be
+left alone. Standard library only. Current requirement lost: None.
 **Resolution:**

@@ -15,3 +15,7 @@
 - [x] 13. **Ratings** - score a book from 1 to 10, with the average shown
 - [x] 14. **Book files** - admins upload a book's file; members download it through a signed link
 - [x] 15. **API reference review** - a final pass so every endpoint reads consistently for the future UI
+- [ ] 16. **CORS** - let the UI's address call the API from a browser, and no other address
+- [ ] 17. **Current member** - an endpoint that returns the logged-in member
+- [ ] 18. **Book list and names** - list all books, and show names next to member and book ids in responses
+- [ ] 19. **Book covers** - a cover image for each book, shown with the book

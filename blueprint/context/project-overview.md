@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash 1d76e9b8cd802f021f2190b0bc142280e91a374110e43758ebfa716d93efb903 -->
+<!-- blueprint:source-hash 92a8a8f31ac925dd1144d3faf0a517a8d609fcd0e394b05d6058fb345decedbd -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, meetings, attendance, XP, and book file downloads.
@@ -51,6 +51,13 @@ admin picks -> meetings -> attendance -> XP**.
 13. **Ratings** - score a book from 1 to 10; the book shows its average.
 14. **Book files** - admins upload a file (epub, pdf, mobi); members download through a short-lived signed link.
 15. **API reference review** - a final consistency pass over every endpoint and the OpenAPI file.
+
+Before the UI (features 1-15 are built):
+
+16. **CORS** - the UI's address may call the API from a browser; no other address may.
+17. **Current member** - an endpoint that returns the logged-in member.
+18. **Book list and names** - list all books; responses show names next to member and book ids.
+19. **Book covers** - a cover image for each book, shown with the book.
 
 Not in the MVP: UI, reminders, more XP rules, native mobile.
 
@@ -202,4 +209,5 @@ No UI in this repo. JSON over HTTP.
 - **Duplicate proposal -> vote (Feature 4)** depends on voting, which is Feature 6.
 - **First-admin bootstrap** has no build-plan feature (likely Feature 2).
 - **Library edge case:** a re-proposed, already-read book has two proposals, so it appears under two statuses.
-- **CORS origin** for the future UI is unknown.
+- **CORS origin** for the future UI is unknown (needed by Feature 16).
+- **Book covers (Feature 19):** who sets a cover (member or admin), whether it is an upload or an external URL, and how it is served are not decided; the plan has no cover data yet.

@@ -18,4 +18,4 @@
 - [x] 16. **CORS** - let the UI's address call the API from a browser, and no other address
 - [x] 17. **Current member** - an endpoint that returns the logged-in member
 - [x] 18. **Member names** - show the display name of who proposed each book and who attended each meeting
-- [ ] 19. **Book covers** - a cover image for each book, shown with the book
+- [x] 19. **Book covers** - a cover image for each book, shown with the book

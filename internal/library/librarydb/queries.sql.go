@@ -24,6 +24,7 @@ select p.id          as proposal_id,
        b.author,
        b.created_by  as book_created_by,
        b.created_at  as book_created_at,
+       b.cover_url   as book_cover_url,
        r.id          as reading_id,
        r.starts_on,
        r.ends_on,
@@ -66,6 +67,7 @@ type ListLibraryEntriesRow struct {
 	Author            string
 	BookCreatedBy     int64
 	BookCreatedAt     time.Time
+	BookCoverUrl      pgtype.Text
 	ReadingID         pgtype.Int8
 	StartsOn          pgtype.Date
 	EndsOn            pgtype.Date
@@ -107,6 +109,7 @@ func (q *Queries) ListLibraryEntries(ctx context.Context, arg ListLibraryEntries
 			&i.Author,
 			&i.BookCreatedBy,
 			&i.BookCreatedAt,
+			&i.BookCoverUrl,
 			&i.ReadingID,
 			&i.StartsOn,
 			&i.EndsOn,

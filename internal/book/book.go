@@ -6,9 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/joacoague15/mate-literario-server/internal/account"
 )
 
 // maxFieldRunes caps title and author. It keeps both well under the size
@@ -16,8 +20,15 @@ import (
 // is a validation error instead of an insert failure.
 const maxFieldRunes = 200
 
-// ErrNotFound is returned when no book has the requested id.
-var ErrNotFound = errors.New("book not found")
+// maxCoverURLRunes caps a cover address; books_cover_url_check has the same limit.
+const maxCoverURLRunes = 2000
+
+var (
+	// ErrNotFound is returned when no book has the requested id.
+	ErrNotFound = errors.New("book not found")
+	// ErrForbidden means the caller is authenticated but is not an admin.
+	ErrForbidden = errors.New("admin access required")
+)
 
 // ValidationError reports a request field that breaks an input rule.
 type ValidationError struct {
@@ -34,6 +45,9 @@ type Book struct {
 	Author    string
 	CreatedBy int64
 	CreatedAt time.Time
+	// CoverURL is an https address of a cover image hosted elsewhere; nil
+	// when the book has no cover.
+	CoverURL *string
 }
 
 // Store persists books.
@@ -43,6 +57,9 @@ type Store interface {
 	FindOrCreate(ctx context.Context, title, author string, createdBy int64) (b Book, created bool, err error)
 	// Get returns ErrNotFound for an unknown id.
 	Get(ctx context.Context, id int64) (Book, error)
+	// SetCover stores coverURL on the book, or removes the cover when it is
+	// nil, and returns the book. It returns ErrNotFound for an unknown id.
+	SetCover(ctx context.Context, id int64, coverURL *string) (Book, error)
 }
 
 // Service holds the catalog rules.
@@ -80,6 +97,56 @@ func (s *Service) Get(ctx context.Context, id int64) (Book, error) {
 		return Book{}, fmt.Errorf("get book: %w", err)
 	}
 	return b, nil
+}
+
+// SetCover validates coverURL and stores it as the book's cover, replacing
+// any existing one. Only admins may call it.
+func (s *Service) SetCover(ctx context.Context, caller account.Identity, id int64, coverURL string) (Book, error) {
+	if !caller.IsAdmin {
+		return Book{}, ErrForbidden
+	}
+	coverURL, err := validateCoverURL(coverURL)
+	if err != nil {
+		return Book{}, err
+	}
+	b, err := s.store.SetCover(ctx, id, &coverURL)
+	if err != nil {
+		return Book{}, fmt.Errorf("set book cover: %w", err)
+	}
+	return b, nil
+}
+
+// RemoveCover removes the book's cover; removing one that is not there
+// changes nothing. Only admins may call it.
+func (s *Service) RemoveCover(ctx context.Context, caller account.Identity, id int64) (Book, error) {
+	if !caller.IsAdmin {
+		return Book{}, ErrForbidden
+	}
+	b, err := s.store.SetCover(ctx, id, nil)
+	if err != nil {
+		return Book{}, fmt.Errorf("remove book cover: %w", err)
+	}
+	return b, nil
+}
+
+// validateCoverURL returns value trimmed, or a ValidationError unless it is
+// an absolute https URL with a host, no user info, no whitespace or control
+// characters, and at most maxCoverURLRunes characters. The address is only
+// stored and returned; the server never requests it.
+func validateCoverURL(value string) (string, error) {
+	invalid := &ValidationError{Field: "cover_url", Message: "cover_url must be an https URL of at most 2000 characters"}
+	value = strings.TrimSpace(value)
+	if n := utf8.RuneCountInString(value); n < 1 || n > maxCoverURLRunes {
+		return "", invalid
+	}
+	if strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return "", invalid
+	}
+	u, err := url.Parse(value)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" || u.User != nil {
+		return "", invalid
+	}
+	return value, nil
 }
 
 // validateField returns value trimmed, or a ValidationError naming field.

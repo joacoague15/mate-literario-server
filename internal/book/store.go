@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/joacoague15/mate-literario-server/internal/book/bookdb"
@@ -58,12 +59,34 @@ func (s *PgStore) Get(ctx context.Context, id int64) (Book, error) {
 	return toBook(row), nil
 }
 
+// SetCover stores coverURL on the book, or removes the cover when it is nil.
+// It is one statement, so concurrent calls need no transaction: the last wins.
+func (s *PgStore) SetCover(ctx context.Context, id int64, coverURL *string) (Book, error) {
+	arg := bookdb.SetBookCoverParams{ID: id}
+	if coverURL != nil {
+		arg.CoverUrl = pgtype.Text{String: *coverURL, Valid: true}
+	}
+	row, err := s.q.SetBookCover(ctx, arg)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Book{}, ErrNotFound
+	}
+	if err != nil {
+		return Book{}, fmt.Errorf("update book cover: %w", err)
+	}
+	return toBook(row), nil
+}
+
 func toBook(r bookdb.Book) Book {
-	return Book{
+	b := Book{
 		ID:        r.ID,
 		Title:     r.Title,
 		Author:    r.Author,
 		CreatedBy: r.CreatedBy,
 		CreatedAt: r.CreatedAt,
 	}
+	if r.CoverUrl.Valid {
+		coverURL := r.CoverUrl.String
+		b.CoverURL = &coverURL
+	}
+	return b
 }

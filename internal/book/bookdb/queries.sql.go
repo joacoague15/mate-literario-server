@@ -7,13 +7,15 @@ package bookdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createBookIfAbsent = `-- name: CreateBookIfAbsent :one
 insert into books (title, author, created_by)
 values ($1, $2, $3)
 on conflict ((lower(btrim(title))), (lower(btrim(author)))) do nothing
-returning id, title, author, created_by, created_at
+returning id, title, author, created_by, created_at, cover_url
 `
 
 type CreateBookIfAbsentParams struct {
@@ -32,12 +34,13 @@ func (q *Queries) CreateBookIfAbsent(ctx context.Context, arg CreateBookIfAbsent
 		&i.Author,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CoverUrl,
 	)
 	return i, err
 }
 
 const getBook = `-- name: GetBook :one
-select id, title, author, created_by, created_at
+select id, title, author, created_by, created_at, cover_url
 from books
 where id = $1
 `
@@ -51,12 +54,13 @@ func (q *Queries) GetBook(ctx context.Context, id int64) (Book, error) {
 		&i.Author,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CoverUrl,
 	)
 	return i, err
 }
 
 const getBookByKey = `-- name: GetBookByKey :one
-select id, title, author, created_by, created_at
+select id, title, author, created_by, created_at, cover_url
 from books
 where lower(btrim(title)) = lower(btrim($1))
   and lower(btrim(author)) = lower(btrim($2))
@@ -76,6 +80,34 @@ func (q *Queries) GetBookByKey(ctx context.Context, arg GetBookByKeyParams) (Boo
 		&i.Author,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.CoverUrl,
+	)
+	return i, err
+}
+
+const setBookCover = `-- name: SetBookCover :one
+update books
+set cover_url = $1
+where id = $2
+returning id, title, author, created_by, created_at, cover_url
+`
+
+type SetBookCoverParams struct {
+	CoverUrl pgtype.Text
+	ID       int64
+}
+
+// A null cover_url removes the cover. Returns no row for an unknown id.
+func (q *Queries) SetBookCover(ctx context.Context, arg SetBookCoverParams) (Book, error) {
+	row := q.db.QueryRow(ctx, setBookCover, arg.CoverUrl, arg.ID)
+	var i Book
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Author,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.CoverUrl,
 	)
 	return i, err
 }

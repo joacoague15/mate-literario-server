@@ -216,6 +216,14 @@ not this one. Low impact at the project's scale.
 the request once in shared middleware so both packages are covered. Current
 requirement lost: None.
 **Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open; unchanged since the feature 3 merge.
+Re-examined 2026-12-01 by /audit (scope: current, Feature 19, builder session): still open; P3 stands. The new `PgStore.SetCover` (store.go:64) adds one more single-statement call on the bare request context.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 19,
+target b0765fe): still open; P3 stands. Confirmed by reading:
+`SetBookCover` runs at store.go:69 with the caller's context and no
+`context.WithTimeout`. It is one primary-key `update ... returning` outside
+a transaction, so a stalled call holds one pool connection and one row lock
+on that book, which no other statement in the codebase waits for except
+another cover change.
 
 ### F-12 [P3] open - Several foreign keys have no supporting index
 
@@ -854,6 +862,16 @@ copied pattern list in `TestRouteDoesNotConflictWithAccountRoutes`
 which shows the weakness this entry describes. The reviewer did not start
 the binary, and the spec records no live run, so the combined registration
 has not been executed for this target by anyone on record.
+Re-examined 2026-12-01 by /audit independent (scope: current, Feature 19,
+target b0765fe): still open; P3 stands. Feature 19 adds
+`PUT /v1/books/{id}/cover` and `DELETE /v1/books/{id}/cover`
+(internal/book/handler.go:31-32). All twelve `/v1/books` patterns were
+listed and read: no other pattern ends in a `cover` segment, the other `PUT`
+patterns under `/v1/books/{id}/` are `rating` and `files/{format}`, and no
+other `DELETE` exists there, so no conflict exists at the target. The cover
+tests register only the book package's routes. The reviewer did not start
+the binary and the spec records that the API was not started, so the
+combined registration has not been executed for this target.
 
 ### F-33 [P3] open - Comment store database calls run without a deadline
 
@@ -1269,3 +1287,107 @@ the library; record the result here or in the spec, or record that the SQL
 was verified by reading only. Optionally seed a second attendance in
 `TestListRoute`. Current requirement lost: None.
 **Resolution:** 2026-12-01 (builder, evidence only; status unchanged): before the checkpoint, each of the five changed queries was planned with `explain (costs off)` through psql against the local Compose database, with literal parameters; all five planned without error, no rows were read and nothing was inserted. This shows the statements parse and resolve against the real schema. It does not execute them, and the endpoints have not been called on a running server.
+
+### F-48 [P3] open - The cover column and its store path have no automated run, and goose has not applied migration 3
+
+**File:** internal/book/store.go:64
+**Found:** 2026-12-01 by /audit (scope: current; lens: tests)
+**Why it matters:** The unit tests run a fake store, so they prove the
+rules, the statuses, and the JSON shape, not the database path.
+`go test -coverprofile` on `internal/book/` reports 80.1% with every
+`store.go` function at 0%. Not executed by any test or recorded run:
+- `PgStore.SetCover` (store.go:64): the `pgtype.Text` argument for set and
+  for null, and `pgx.ErrNoRows` becoming `ErrNotFound`;
+- `toBook` reading a null and a non-null `cover_url` (store.go:79), and the
+  same mapping in `internal/library/store.go` (`BookCoverUrl`);
+- `internal/database/migrations/00003_book_cover_url.sql` applied by goose
+  at startup. Its Up and Down statements were run by hand in `psql` inside
+  a rolled-back transaction, with an `explain` of each changed query
+  (recorded in the spec's Testing section). That shows the SQL is valid
+  against the real schema. It does not show goose parsing the file, and
+  `books_cover_url_check` was never exercised with a value;
+- the two new routes and `cover_url` on `getBook`, `createBook`, and
+  `listLibrary` on a running server.
+
+By reading, no defect was found: the file follows the layout of
+`00002_sessions.sql`, the generated SQL matches `queries.sql`, and the
+check uses `ilike` so every address the Go rules accept also passes it.
+Low risk and additive, but a migration that fails at startup would stop the
+server from starting, so this one is worth a real run before deploying.
+Same gap class as F-10, F-46 and F-47.
+**Suggested fix:** No code change required. Rebuild the local stack so goose
+applies migration 3, then as an admin set a cover, read the book and the
+library, replace it, and remove it; as a non-admin expect `403`. Record the
+result here. Current requirement lost: None.
+**Resolution:** Re-examined 2026-12-01 by /audit independent (scope: current,
+Feature 19, target b0765fe): confirmed, still open; P3 stands.
+`go test -count=1 -cover` reproduced 80.1% for `internal/book` and reported
+72.5% for `internal/library`; both `store.go` files are reached only through
+fakes. The reviewer did not start Docker, a server, or a database, so the
+migration and the SQL have no independent run. By reading, no defect was
+found: the migration has the same goose layout as `00002_sessions.sql` and
+is picked up by the `migrations/*.sql` embed; adding a nullable column is
+compatible with the version already running, whose queries name their
+columns; the generated SQL matches both `queries.sql` files and the
+generated diff is `bookdb`, `librarydb`, and the shared `Book` model in
+each `models.go`; `sqlc.narg` gives a `pgtype.Text` whose zero value is
+null (store.go:64-68); and `pgx.ErrNoRows` maps to `ErrNotFound`
+(store.go:70). A scratch program outside the project ran the same
+`net/url` checks as `validateCoverURL`: every accepted value started with
+`https://` in some letter case, so it also passes the `ilike 'https://%'`
+check, and both sides count the 2000 limit in characters.
+
+### F-50 [P3] open - The project overview still lists book covers as undecided and has no `cover_url`
+
+**File:** blueprint/context/project-overview.md
+**Found:** 2026-12-01 by /audit (scope: current; lens: quality)
+**Why it matters:** The overview is the agents' source of truth. Its Open
+questions still say who sets a cover, upload or URL, and how it is served
+"are not decided", and its `books` data model has no `cover_url`. The owner
+decided all three on 2026-12-01 (recorded only in the Feature 19 spec, which
+`/complete` archives), and `blueprint/project-plan.md` has no cover data.
+A later session reading the overview would see an open decision and a
+missing column. `blueprint/reference/schema.sql` is the first migration's
+source and is not expected to change.
+**Suggested fix:** Add the three decisions and the `books.cover_url` field to
+`blueprint/project-plan.md`, then run `/overview`. The plan is user-owned,
+so this needs the owner. Current requirement lost: None.
+**Resolution:** Re-examined 2026-12-01 by /audit independent (scope: current,
+Feature 19, target b0765fe): confirmed, still open; P3 stands.
+project-overview.md:213 still lists who sets a cover, upload or URL, and how
+it is served as "not decided". The target delta does not touch the overview
+or the plan.
+
+### F-51 [P3] open - `cover_url` accepts characters that `format: uri` and a careless UI do not expect
+
+**File:** internal/book/book.go:136
+**Found:** 2026-12-01 by /audit independent (scope: current; lens: security)
+**Why it matters:** `validateCoverURL` rejects whitespace and control
+characters and then relies on `net/url`, which is lenient about the path and
+query. A scratch program running the same checks accepted all of these:
+- `https://example.com/a"b<c>.png` (a double quote and angle brackets);
+- `https://example.com/tapa-ñ.jpg` and `https://exämple.com/c.png`
+  (non-ASCII letters, unescaped);
+- an address containing U+200B (zero width space) or U+202E (right-to-left
+  override), which are format characters, not whitespace or control.
+
+All of them meet the spec's address rules as written, so the code matches
+its spec. Two small consequences follow. First, `openapi.yaml` declares
+`format: uri` on both `SetBookCoverRequest.cover_url` (:1604) and
+`Book.cover_url` (:1628), and a strict URI has none of these characters, so
+a client that validates responses against the schema could reject a book the
+server returned. Second, the value is stored and returned exactly as sent,
+so a UI that builds HTML or CSS by joining strings (against the reference's
+"never as HTML" rule) would let a `"` end the attribute. Only an admin can
+set a cover and the server never requests the address, so nothing is
+reachable on the server side. No test covers any of these inputs.
+**Suggested fix:** Owner's choice, not an automatic repair. Either keep the
+behavior and make the reference honest (replace `format: uri` with a
+sentence saying the address may contain characters a UI must not paste into
+HTML or CSS), or tighten `validateCoverURL` to reject `"`, `<`, `>`, `\`,
+`^`, `` ` ``, `{`, `|`, `}` and Unicode format characters (`unicode.Cf`),
+with one table row each in `TestValidateCoverURL`. Rejecting non-ASCII
+letters would refuse addresses that work in a browser today, so leave those
+alone unless the owner asks. Standard library only. Current requirement
+lost: None.
+**Resolution:**

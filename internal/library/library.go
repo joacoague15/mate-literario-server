@@ -37,6 +37,7 @@ type Book struct {
 	Author    string
 	CreatedBy int64
 	CreatedAt time.Time
+	CoverURL  *string // nil when the book has no cover
 }
 
 // Proposal is the proposal that gives an entry its status.

@@ -52,9 +52,11 @@ func TestListRouteBody(t *testing.T) {
 	startsOn := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	// A non-UTC zone checks that timestamps are written in UTC.
 	bookTime := time.Date(2026, 11, 26, 15, 0, 0, 0, time.FixedZone("ART", -3*60*60))
+	// The first book has a cover and the second has none.
+	cover := "https://covers.example.com/rayuela.jpg"
 	store := &fakeStore{entries: []Entry{
 		{
-			Book:     Book{ID: 12, Title: "Rayuela", Author: "Julio Cortázar", CreatedBy: 3, CreatedAt: bookTime},
+			Book:     Book{ID: 12, Title: "Rayuela", Author: "Julio Cortázar", CreatedBy: 3, CreatedAt: bookTime, CoverURL: &cover},
 			Proposal: Proposal{ID: 5, ProposedBy: 3, ProposedByName: "Ana", Status: StatusCurrentlyReading, CreatedAt: time.Date(2026, 11, 26, 19, 0, 0, 0, time.UTC), VoteCount: 4, Voted: true},
 			Reading:  &Reading{ID: 2, StartsOn: &startsOn, CreatedBy: 1, CreatedAt: time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)},
 		},
@@ -71,10 +73,10 @@ func TestListRouteBody(t *testing.T) {
 		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
 	}
 	want := `{"entries":[` +
-		`{"book":{"id":"12","title":"Rayuela","author":"Julio Cortázar","created_by":"3","created_at":"2026-11-26T18:00:00Z"},` +
+		`{"book":{"id":"12","title":"Rayuela","author":"Julio Cortázar","cover_url":"https://covers.example.com/rayuela.jpg","created_by":"3","created_at":"2026-11-26T18:00:00Z"},` +
 		`"proposal":{"id":"5","book_id":"12","proposed_by":"3","proposed_by_display_name":"Ana","status":"currently_reading","pitch":null,"created_at":"2026-11-26T19:00:00Z","vote_count":4,"voted":true},` +
 		`"reading":{"id":"2","proposal_id":"5","book_id":"12","status":"currently_reading","starts_on":"2026-12-01","ends_on":null,"created_by":"1","created_at":"2026-11-27T18:00:00Z"}},` +
-		`{"book":{"id":"8","title":"Ficciones","author":"Borges","created_by":"4","created_at":"2026-11-20T10:00:00Z"},` +
+		`{"book":{"id":"8","title":"Ficciones","author":"Borges","cover_url":null,"created_by":"4","created_at":"2026-11-20T10:00:00Z"},` +
 		`"proposal":{"id":"4","book_id":"8","proposed_by":"4","proposed_by_display_name":"Beto","status":"reading_proposal","pitch":"Read it in any order.","created_at":"2026-11-21T10:00:00Z","vote_count":0,"voted":false},` +
 		`"reading":null}` +
 		`],"next_cursor":null}`

@@ -56,7 +56,7 @@ func TestCreateRoute(t *testing.T) {
 		{
 			name: "new book", body: `{"title":" Rayuela ","author":"Julio Cortázar"}`,
 			wantStatus: http.StatusCreated,
-			wantBody:   []string{`"id":"1"`, `"title":"Rayuela"`, `"author":"Julio Cortázar"`, `"created_by":"7"`, `"created_at":"2026-11-26T18:00:00Z"`},
+			wantBody:   []string{`"id":"1"`, `"title":"Rayuela"`, `"author":"Julio Cortázar","cover_url":null,"created_by":"7"`, `"created_at":"2026-11-26T18:00:00Z"`},
 		},
 		{name: "unknown field", body: `{"title":"Rayuela","author":"Cortázar","created_by":"1"}`, wantStatus: http.StatusBadRequest, wantCode: "invalid_json"},
 		{name: "trailing data", body: `{"title":"Rayuela","author":"Cortázar"} {}`, wantStatus: http.StatusBadRequest, wantCode: "invalid_json"},
@@ -100,6 +100,9 @@ func TestCreateRouteDuplicate(t *testing.T) {
 	if again.Code != http.StatusOK {
 		t.Fatalf("duplicate status = %d, want 200", again.Code)
 	}
+	if !strings.Contains(again.Body.String(), `"cover_url":null`) {
+		t.Errorf("duplicate body = %s, want a null cover_url", again.Body.String())
+	}
 	if again.Body.String() != first.Body.String() {
 		t.Errorf("duplicate body = %s, want the existing book %s", again.Body.String(), first.Body.String())
 	}
@@ -116,7 +119,7 @@ func TestGetRoute(t *testing.T) {
 	if ok.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", ok.Code)
 	}
-	for _, s := range []string{`"id":"1"`, `"title":"Rayuela"`, `"author":"Cortázar"`, `"created_by":"7"`} {
+	for _, s := range []string{`"id":"1"`, `"title":"Rayuela"`, `"author":"Cortázar","cover_url":null,"created_by":"7"`} {
 		if !strings.Contains(ok.Body.String(), s) {
 			t.Errorf("body = %s, want it to contain %s", ok.Body.String(), s)
 		}

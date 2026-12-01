@@ -34,11 +34,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // them.
 
 type bookResponse struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Author    string `json:"author"`
-	CreatedBy string `json:"created_by"`
-	CreatedAt string `json:"created_at"`
+	ID        string  `json:"id"`
+	Title     string  `json:"title"`
+	Author    string  `json:"author"`
+	CoverURL  *string `json:"cover_url"` // null, never omitted, when there is no cover
+	CreatedBy string  `json:"created_by"`
+	CreatedAt string  `json:"created_at"`
 }
 
 type proposalResponse struct {
@@ -121,6 +122,7 @@ func toEntryResponse(e Entry) entryResponse {
 			ID:        bookID,
 			Title:     e.Book.Title,
 			Author:    e.Book.Author,
+			CoverURL:  e.Book.CoverURL,
 			CreatedBy: strconv.FormatInt(e.Book.CreatedBy, 10),
 			CreatedAt: formatTime(e.Book.CreatedAt),
 		},

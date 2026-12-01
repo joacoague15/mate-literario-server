@@ -53,6 +53,21 @@ func (f *fakeStore) Get(_ context.Context, id int64) (Book, error) {
 	return b, nil
 }
 
+func (f *fakeStore) SetCover(_ context.Context, id int64, coverURL *string) (Book, error) {
+	f.calls++
+	if f.err != nil {
+		return Book{}, f.err
+	}
+	b, ok := f.byID[id]
+	if !ok {
+		return Book{}, ErrNotFound
+	}
+	b.CoverURL = coverURL
+	f.byID[id] = b
+	f.books[bookKey(b.Title, b.Author)] = b
+	return b, nil
+}
+
 func TestCreateValidation(t *testing.T) {
 	long := strings.Repeat("a", maxFieldRunes+1)
 	atLimit := strings.Repeat("a", maxFieldRunes)

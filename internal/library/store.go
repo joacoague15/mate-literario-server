@@ -59,6 +59,10 @@ func toEntry(r librarydb.ListLibraryEntriesRow) Entry {
 			Voted:          r.Voted,
 		},
 	}
+	if r.BookCoverUrl.Valid {
+		coverURL := r.BookCoverUrl.String
+		e.Book.CoverURL = &coverURL
+	}
 	if r.Pitch.Valid {
 		pitch := r.Pitch.String
 		e.Proposal.Pitch = &pitch

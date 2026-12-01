@@ -488,6 +488,60 @@ paths:
         "404": { $ref: "#/components/responses/BookNotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
+  /v1/books/{id}/cover:
+    put:
+      tags: [Books]
+      operationId: setBookCover
+      summary: Set a book's cover
+      description: |
+        Admins only. Stores the address of a cover image hosted elsewhere,
+        replacing any existing cover, so retrying is safe. The server never
+        requests the address, so it does not check that an image is there.
+        A non-admin gets `403` whatever the id or the body.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetBookCoverRequest" }
+      responses:
+        "200":
+          description: The book, with its new cover.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      tags: [Books]
+      operationId: removeBookCover
+      summary: Remove a book's cover
+      description: |
+        Admins only. Removing the cover of a book that has none changes
+        nothing, so retrying is safe. No request body is read. A non-admin
+        gets `403` whatever the id.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      responses:
+        "200":
+          description: The book, with `cover_url` null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/books/{id}/proposals:
     post:
       tags: [Proposals]
@@ -1541,9 +1595,24 @@ components:
             plain text: a UI must render it as text, never as HTML.
           examples: [Julio Cortázar]
 
+    SetBookCoverRequest:
+      type: object
+      required: [cover_url]
+      properties:
+        cover_url:
+          type: string
+          format: uri
+          description: |
+            An absolute `https` address of an image, 1 to 2000 characters
+            after surrounding whitespace is trimmed (so no `minLength` or
+            `maxLength` is declared here). It must have a host and
+            must not contain whitespace, control characters, or a
+            `user:password@` part. A missing, `null`, or empty value, and any
+            other scheme (`http`, `data`, `javascript`), is a `422`.
+          examples: ["https://covers.example.com/rayuela.jpg"]
     Book:
       type: object
-      required: [id, title, author, created_by, created_at]
+      required: [id, title, author, cover_url, created_by, created_at]
       properties:
         id: { type: string, examples: ["12"] }
         title:
@@ -1554,6 +1623,16 @@ components:
           type: string
           description: Member-entered plain text; render as text, never as HTML.
           examples: [Julio Cortázar]
+        cover_url:
+          type: [string, "null"]
+          format: uri
+          description: |
+            The `https` address of the book's cover image, hosted on another
+            site, or `null` when the book has no cover. Admin-entered and
+            returned exactly as sent (trimmed). The server never requests it,
+            so the image may be missing: handle a failed load. Use it only as
+            an image source, never as HTML or as a link to follow.
+          examples: ["https://covers.example.com/rayuela.jpg"]
         created_by:
           type: string
           description: Id of the member who added the book (who may since have been removed).

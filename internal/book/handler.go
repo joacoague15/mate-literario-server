@@ -28,6 +28,8 @@ func NewHandler(svc *Service, logger *slog.Logger, requireAuth func(http.Handler
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/books", h.requireAuth(http.HandlerFunc(h.create)))
 	mux.Handle("GET /v1/books/{id}", h.requireAuth(http.HandlerFunc(h.get)))
+	mux.Handle("PUT /v1/books/{id}/cover", h.requireAuth(http.HandlerFunc(h.setCover)))
+	mux.Handle("DELETE /v1/books/{id}/cover", h.requireAuth(http.HandlerFunc(h.removeCover)))
 }
 
 type createRequest struct {
@@ -35,12 +37,17 @@ type createRequest struct {
 	Author string `json:"author"`
 }
 
+type setCoverRequest struct {
+	CoverURL *string `json:"cover_url"` // missing or null fails validation
+}
+
 type bookResponse struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Author    string `json:"author"`
-	CreatedBy string `json:"created_by"`
-	CreatedAt string `json:"created_at"`
+	ID        string  `json:"id"`
+	Title     string  `json:"title"`
+	Author    string  `json:"author"`
+	CoverURL  *string `json:"cover_url"` // null, never omitted, when there is no cover
+	CreatedBy string  `json:"created_by"`
+	CreatedAt string  `json:"created_at"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +91,63 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, toBookResponse(b))
 }
 
+func (h *Handler) setCover(w http.ResponseWriter, r *http.Request) {
+	caller, bookID, ok := h.coverCaller(w, r)
+	if !ok {
+		return
+	}
+	var req setCoverRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		api.WriteInvalidJSON(w)
+		return
+	}
+	var coverURL string
+	if req.CoverURL != nil {
+		coverURL = *req.CoverURL
+	}
+	b, err := h.svc.SetCover(r.Context(), caller, bookID, coverURL)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, toBookResponse(b))
+}
+
+func (h *Handler) removeCover(w http.ResponseWriter, r *http.Request) {
+	caller, bookID, ok := h.coverCaller(w, r)
+	if !ok {
+		return
+	}
+	b, err := h.svc.RemoveCover(r.Context(), caller, bookID)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, toBookResponse(b))
+}
+
+// coverCaller returns the caller and the book id of a cover request. It
+// answers 403 to a non-admin before looking at the id or the body, so a
+// non-admin gets the same answer whatever they send; the service checks
+// admin again. ok is false when a response was already written.
+func (h *Handler) coverCaller(w http.ResponseWriter, r *http.Request) (caller account.Identity, bookID int64, ok bool) {
+	caller, ok = account.IdentityFrom(r.Context())
+	if !ok {
+		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
+		return account.Identity{}, 0, false
+	}
+	if !caller.IsAdmin {
+		h.writeServiceError(w, ErrForbidden)
+		return account.Identity{}, 0, false
+	}
+	bookID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || bookID <= 0 {
+		writeBookNotFound(w)
+		return account.Identity{}, 0, false
+	}
+	return caller, bookID, true
+}
+
 // writeServiceError maps the service's known errors to statuses; anything
 // else is unexpected.
 func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
@@ -91,6 +155,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &verr):
 		api.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", verr.Message)
+	case errors.Is(err, ErrForbidden):
+		api.WriteError(w, http.StatusForbidden, "forbidden", ErrForbidden.Error())
 	case errors.Is(err, ErrNotFound):
 		writeBookNotFound(w)
 	default:
@@ -112,6 +178,7 @@ func toBookResponse(b Book) bookResponse {
 		ID:        strconv.FormatInt(b.ID, 10),
 		Title:     b.Title,
 		Author:    b.Author,
+		CoverURL:  b.CoverURL,
 		CreatedBy: strconv.FormatInt(b.CreatedBy, 10),
 		CreatedAt: b.CreatedAt.UTC().Format(time.RFC3339),
 	}

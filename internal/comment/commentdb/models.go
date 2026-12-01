@@ -69,6 +69,7 @@ type Book struct {
 	Author    string
 	CreatedBy int64
 	CreatedAt time.Time
+	CoverUrl  pgtype.Text
 }
 
 type BookFile struct {

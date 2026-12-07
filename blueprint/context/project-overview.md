@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash 68b1f58ed7a93bf541c12edc4dc98c6311b2af74f29108553bc98fb489f769c1 -->
+<!-- blueprint:source-hash 9867119a589c7cb66403dbb660d436454db456a8874e6cadf08c846e4faaaa9d -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, meetings, attendance, XP, and book file downloads.
@@ -123,6 +123,7 @@ are kept or soft-deleted).
 ### comments
 
 - `id`, `book_id` -> books, `user_id` -> users, `body` (1-5000 chars trimmed)
+- One live comment per member per book: partial unique index `comments_one_live_per_member` on `(book_id, user_id)` where `deleted_at` is null; deleting frees the slot
 - `created_at`, `edited_at`, `deleted_at` (soft delete)
 
 ### ratings

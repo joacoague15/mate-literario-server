@@ -53,6 +53,7 @@ info:
     | 401 | `invalid_credentials` | Log in failed. |
     | 403 | `forbidden` | The caller is not an admin, or not the comment's author. |
     | 404 | `not_found` | The path, or the thing an id names, does not exist; the message says which. |
+    | 409 | `already_commented` | The member already has a comment on this book; edit it instead. |
     | 409 | `email_taken` | Sign up with an email that already has an account. |
     | 409 | `last_admin` | The change would leave the club without an admin. |
     | 409 | `proposal_not_open` | The proposal picked for a reading was already read. |
@@ -1012,9 +1013,11 @@ paths:
       summary: Comment on a book
       description: |
         Any member, on any book whatever its status. The caller is the author;
-        the request carries no user id. A member may comment on the same book
-        many times, so retrying a request that may have succeeded can add a
-        second comment.
+        the request carries no user id. A member has at most one live comment
+        per book: their review of it. A second one is refused with `409`; edit
+        the existing comment with `PUT /v1/comments/{id}` instead. Deleting the
+        comment frees the slot for a new one. Retrying a request that may have
+        succeeded is safe: it gets `409` rather than a duplicate.
       security:
         - bearerAuth: []
       parameters:
@@ -1033,6 +1036,7 @@ paths:
         "400": { $ref: "#/components/responses/InvalidJSON" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/BookNotFound" }
+        "409": { $ref: "#/components/responses/AlreadyCommented" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
     get:
@@ -1480,6 +1484,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     VotingClosed:
       description: "The proposal is no longer `reading_proposal`; its votes are frozen. Error code: `voting_closed`."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    AlreadyCommented:
+      description: "The caller already has a live comment on this book; edit it instead. Error code: `already_commented`, message `you have already commented on this book`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

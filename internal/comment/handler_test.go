@@ -109,6 +109,31 @@ func TestCreateRouteErrors(t *testing.T) {
 	}
 }
 
+func TestCreateRouteAlreadyCommented(t *testing.T) {
+	tests := []struct {
+		name        string
+		path        string
+		body        string
+		wantStatus  int
+		wantCode    string
+		wantMessage string
+	}{
+		{name: "second comment", path: "/v1/books/3/comments", body: `{"body":"Second thoughts."}`, wantStatus: 409, wantCode: "already_commented", wantMessage: "you have already commented on this book"},
+		{name: "invalid body wins", path: "/v1/books/3/comments", body: `{"body":""}`, wantStatus: 422, wantCode: "validation_failed", wantMessage: "body must be 1 to 5000 characters"},
+		{name: "unknown book wins", path: "/v1/books/99/comments", body: `{"body":"x"}`, wantStatus: 404, wantCode: "not_found", wantMessage: "book not found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := seededStore(t) // Ana has live comment 1 on book 3
+			w := serve(newTestMux(t, store, withCaller(ana)), "POST", tt.path, tt.body)
+			wantError(t, w, tt.wantStatus, tt.wantCode, tt.wantMessage)
+			if store.writes != 0 {
+				t.Errorf("store writes = %d, want 0", store.writes)
+			}
+		})
+	}
+}
+
 func TestListRoute(t *testing.T) {
 	mux := newTestMux(t, seededStore(t), withCaller(beto))
 

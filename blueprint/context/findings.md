@@ -954,26 +954,6 @@ the only index besides the primary key, and the query filters and sorts on
 key in `id` order and filter by `book_id`, which is also unbounded for a book
 with few comments in a large table.
 
-### F-36 [P3] open - A retried comment POST adds a duplicate, and the spec records no decision on it
-
-**File:** internal/comment/handler.go:55
-**Found:** 2026-11-30 by /audit independent (scope: current; lens: quality)
-**Why it matters:** coding-standards.md (HTTP API) says writes a client may
-retry must be idempotent (a natural key or an `Idempotency-Key` header).
-`POST /v1/books/{id}/comments` has neither, so a double submit or a retry
-after a lost response stores the same comment twice (store.go:30).
-`openapi.yaml` says so in the operation description, but the spec never
-states it as a decision, unlike the delete, which it makes retry-safe on
-purpose. Impact is small: the author sees the duplicate in the list and can
-delete it, and no XP or other state depends on a comment. Same class as F-25,
-lower risk because a delete exists.
-**Suggested fix:** A user decision, not an automatic repair. Either accept it
-(record the reason here; the openapi text already warns clients), or add an
-optional `Idempotency-Key` in a later work item if a client needs safe
-retries. Do not change the shipped "many comments per member per book"
-behavior without that decision. Current requirement lost: None for accepting.
-**Resolution:**
-
 ### F-37 [P3] open - Rating store database calls run without a deadline
 
 **File:** internal/rating/store.go:26
@@ -1390,4 +1370,73 @@ with one table row each in `TestValidateCoverURL`. Rejecting non-ASCII
 letters would refuse addresses that work in a browser today, so leave those
 alone unless the owner asks. Standard library only. Current requirement
 lost: None.
+**Resolution:**
+
+### F-52 [P3] open - The one-comment index and its 409 mapping have never run against a database, and the handoff omits the required note
+
+**File:** internal/comment/store.go:41
+**Found:** 2026-12-07 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The rule lives in the database. Unit tests run against
+the in-memory `fakeStore`, so nothing executes migration 4 or the
+`*pgconn.PgError` check (`Code == "23505"` and
+`ConstraintName == "comments_one_live_per_member"`). If the constraint name
+or code did not match, a second comment would answer `500` instead of `409`
+and nothing would fail. By reading, the mapping is correct: Postgres reports
+a unique-index violation with the index name as the constraint name, and an
+error from the insert inside the CTE reaches `errors.As` through pgx's
+wrapping. A read-only query by the reviewer against the local compose
+database showed `goose_db_version` at version 3 and no
+`comments_one_live_per_member` index, so migration 4 has not been applied
+locally. The spec's step 1 Done-when asks for "migration not applied
+locally" to be recorded in the review handoff in that case. The pending
+request in `review.md` has no such note, and the spec records no manual
+second-`POST` run. The same database showed 0 live duplicate
+`(book_id, user_id)` pairs, so the migration would succeed there. This is
+the same repo-wide gap as F-34 and F-48.
+**Suggested fix:** Before or at `/complete`, apply the migration once:
+`go run .` against the compose database, or rebuild the API container. Then
+confirm `\d comments` lists the index, and send a second `POST` for the same
+member and book to see `409 already_commented`. Record what was run, or
+record "migration not applied locally" as the spec asks. The long-term fix
+is the database test harness proposed in F-34. Current requirement lost:
+None.
+**Resolution:** 2026-12-07 /audit (scope: current) adds evidence, status
+unchanged. During /implement, before this review, the builder ran a build of
+the checkpoint code against a throwaway `postgres:17-alpine` container (port
+55432, since removed), not the compose database. The server log showed
+`migrations applied` versions `[1,2,3,4]`, and `pg_indexes` listed
+`CREATE UNIQUE INDEX comments_one_live_per_member ON public.comments USING btree (book_id, user_id) WHERE (deleted_at IS NULL)`.
+Over HTTP, the results were: first comment `201`; same member and book
+`409 already_commented`; same member, other book `201`; other member, same
+book `201`; empty body `422`; delete `204`, then a new comment `201`, then
+`409`. Four simultaneous first comments by one member gave one `201` and
+three `409`s, leaving one live row. No error-level log lines. The Down
+statement dropped the index and the Up statement recreated it. This proves
+the 23505 and constraint-name mapping end to end, and also covers F-53's
+"different book" case at the database level. Still true: the compose
+database is at version 3 (it applies migration 4 on the next
+`docker compose up --build`), and the evidence lived only in the builder
+chat until now.
+
+### F-53 [P3] open - Two of the one-comment test cases do not test what their names say
+
+**File:** internal/comment/comment_test.go:184
+**Found:** 2026-12-07 by /audit independent (scope: current; lens: tests)
+**Why it matters:** Step 2's Done-when lists "the same member can comment
+on a different book". `TestCreateOnePerBook` does not cover it, and it
+cannot as written, because the fake knows only `knownBook`
+(comment_test.go:22, :43). In
+`TestCreateRouteAlreadyCommented`, the "unknown book wins" case
+(handler_test.go:123) posts to book 99, where Ana has no comment. A `404`
+there would be the answer even if the check order were reversed, so the case
+does not show that `404` wins over `409`. In practice the order cannot go
+wrong: a live comment on an unknown book cannot exist (foreign key, and
+books are never deleted), and `PgStore.Create` runs `requireBook` first. So
+no reachable defect follows. Only the evidence the spec promised is weaker
+than the names suggest.
+**Suggested fix:** Give the fake a second known book (for example, a set of
+book ids) and add one assertion to `TestCreateOnePerBook`: Ana can comment on
+the other book while her comment on `knownBook` is live. Rename or drop the
+vacuous handler case, or note that the order is guaranteed by the store.
+Current requirement lost: None.
 **Resolution:**

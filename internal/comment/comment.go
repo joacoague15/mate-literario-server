@@ -31,6 +31,9 @@ var (
 	ErrBookNotFound = errors.New("book not found")
 	// ErrForbidden means the caller is not the comment's author.
 	ErrForbidden = errors.New("you can only change your own comments")
+	// ErrAlreadyCommented is returned when the caller already has a live
+	// comment on the book. Its text is sent to clients.
+	ErrAlreadyCommented = errors.New("you have already commented on this book")
 )
 
 // ValidationError reports a request field that breaks an input rule.
@@ -60,7 +63,9 @@ type Page struct {
 
 // Store persists comments.
 type Store interface {
-	// Create inserts userID's comment on bookID, or returns ErrBookNotFound.
+	// Create inserts userID's comment on bookID. It returns ErrBookNotFound
+	// for an unknown book and ErrAlreadyCommented when userID already has a
+	// live comment on bookID.
 	Create(ctx context.Context, bookID, userID int64, body string) (Comment, error)
 	// List returns up to limit live comments of bookID with an id above
 	// afterID, ordered by id, or ErrBookNotFound.

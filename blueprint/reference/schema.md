@@ -119,7 +119,7 @@ self-reference on `xp_events.reverses_event_id`.
 | `club_readings` | The club reading a book: dates and meetings. Created when a proposal is picked. |
 | `meetings` | A club meeting about a reading. |
 | `attendances` | An admin confirming a member attended a meeting. |
-| `comments` | A member's comment on a book. |
+| `comments` | A member's comment on a book; at most one live comment per member per book. |
 | `ratings` | A member's score for a book, 1 to 10. |
 | `xp_events` | One line in the XP ledger: points given or reversed. |
 
@@ -167,6 +167,7 @@ A proposal cannot be withdrawn, and proposal rows are never deleted.
 | A reading's book is its proposal's book | Composite foreign key `(proposal_id, book_id)` |
 | One attendance per member per meeting | Unique on `(meeting_id, user_id)` |
 | One rating per member per book, scored 1 to 10 | Primary key `(book_id, user_id)` plus a check |
+| One live comment per member per book | Partial unique index `comments_one_live_per_member` on `(book_id, user_id)` where `deleted_at` is null |
 | No double XP for the same thing | Partial unique index on `(user_id, rule_key, source_type, source_id)` |
 | An XP award is reversed at most once | Unique on `reverses_event_id` |
 | The XP ledger is never edited | Trigger blocks update and delete on `xp_events` |

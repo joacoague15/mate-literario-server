@@ -6,9 +6,17 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/joacoague15/mate-literario-server/internal/comment/commentdb"
+)
+
+const (
+	uniqueViolation = "23505"
+	// oneLivePerMember is the partial unique index from
+	// 00004_one_comment_per_book.sql.
+	oneLivePerMember = "comments_one_live_per_member"
 )
 
 // PgStore is the PostgreSQL Store, built on the sqlc queries.
@@ -22,13 +30,18 @@ func NewStore(pool *pgxpool.Pool) *PgStore {
 }
 
 // Create inserts a comment. Books are never deleted, so the existence check
-// and the insert need no transaction.
+// and the insert need no transaction. A second live comment by the same
+// member on the same book is rejected by oneLivePerMember.
 func (s *PgStore) Create(ctx context.Context, bookID, userID int64, body string) (Comment, error) {
 	if err := s.requireBook(ctx, bookID); err != nil {
 		return Comment{}, err
 	}
 	row, err := s.q.CreateComment(ctx, commentdb.CreateCommentParams{BookID: bookID, UserID: userID, Body: body})
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == oneLivePerMember {
+			return Comment{}, ErrAlreadyCommented
+		}
 		return Comment{}, fmt.Errorf("insert comment: %w", err)
 	}
 	return toComment(commentdb.ListCommentsByBookRow(row)), nil

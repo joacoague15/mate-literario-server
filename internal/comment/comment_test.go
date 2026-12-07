@@ -43,6 +43,12 @@ func (f *fakeStore) Create(_ context.Context, bookID, userID int64, body string)
 	if bookID != knownBook {
 		return Comment{}, ErrBookNotFound
 	}
+	// Mirrors comments_one_live_per_member: only live comments count.
+	for _, c := range f.comments {
+		if c.BookID == bookID && c.UserID == userID && !f.deleted[c.ID] {
+			return Comment{}, ErrAlreadyCommented
+		}
+	}
 	f.writes++
 	c := Comment{ID: int64(len(f.comments) + 1), BookID: bookID, UserID: userID, AuthorName: names[userID], Body: body, CreatedAt: createdAt}
 	f.comments = append(f.comments, c)
@@ -115,11 +121,14 @@ func seededStore(t *testing.T) *fakeStore {
 	for _, in := range []struct {
 		caller account.Identity
 		body   string
-	}{{ana, "Loved the ending."}, {beto, "Too long."}, {ana, "Oops."}} {
+	}{{ana, "Loved the ending."}, {beto, "Too long."}} {
 		if _, err := svc.Create(context.Background(), in.caller, knownBook, in.body); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
+	// Comment 3 is put in directly: the service refuses it while comment 1 is
+	// live, and only its deleted state matters here.
+	store.comments = append(store.comments, Comment{ID: 3, BookID: knownBook, UserID: ana.UserID, AuthorName: names[ana.UserID], Body: "Oops.", CreatedAt: createdAt})
 	store.deleted[3] = true
 	store.writes = 0
 	return store
@@ -169,6 +178,39 @@ func TestCreateBodyValidation(t *testing.T) {
 				t.Errorf("store writes = %d, want 0", store.writes)
 			}
 		})
+	}
+}
+
+func TestCreateOnePerBook(t *testing.T) {
+	ctx := context.Background()
+	store := seededStore(t) // Ana has live comment 1 on the known book
+	svc := NewService(store)
+
+	if _, err := svc.Create(ctx, ana, knownBook, "Second thoughts."); !errors.Is(err, ErrAlreadyCommented) {
+		t.Fatalf("second Create error = %v, want ErrAlreadyCommented", err)
+	}
+	if store.writes != 0 {
+		t.Errorf("store writes = %d, want 0", store.writes)
+	}
+	// Validation still comes first.
+	var verr *ValidationError
+	if _, err := svc.Create(ctx, ana, knownBook, " "); !errors.As(err, &verr) {
+		t.Errorf("second Create with an empty body error = %v, want a ValidationError", err)
+	}
+	// Another member may comment on the same book.
+	if _, err := svc.Create(ctx, admin, knownBook, "Classic."); err != nil {
+		t.Errorf("Create by another member: %v", err)
+	}
+	// Deleting the comment frees the slot.
+	if err := svc.Delete(ctx, ana, 1); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	c, err := svc.Create(ctx, ana, knownBook, "Second thoughts.")
+	if err != nil {
+		t.Fatalf("Create after Delete: %v", err)
+	}
+	if c.UserID != ana.UserID || c.Body != "Second thoughts." {
+		t.Errorf("Create after Delete = %+v, want Ana's new comment", c)
 	}
 }
 

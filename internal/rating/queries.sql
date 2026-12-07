@@ -9,19 +9,19 @@ on conflict (book_id, user_id) do update
 set score = excluded.score,
     updated_at = now();
 
--- name: GetRatingTotals :one
--- Ratings of removed members stay stored but are not counted, like their
--- votes. The average is derived from these two integers in Go.
-select count(*)::bigint as rating_count,
-       coalesce(sum(r.score), 0)::bigint as score_sum
-from ratings r
-join users u on u.id = r.user_id
-where r.book_id = $1
-  and u.deleted_at is null;
-
--- name: GetOwnScore :one
--- No row means the member has not rated the book.
-select score
-from ratings
-where book_id = $1
-  and user_id = $2;
+-- name: ListBookReviews :many
+-- One row per active member who rated the book, commented on it, or both.
+-- The whole rating summary (count, average, the caller's score) is derived
+-- from these rows, so it always agrees with the list. Removed members are
+-- left out, like their votes; soft-deleted comments never appear. The ratings
+-- primary key and comments_one_live_per_member keep it to one row per member.
+select u.id as user_id, u.display_name, r.score,
+       c.id as comment_id, c.body as comment_body,
+       c.created_at as comment_created_at, c.edited_at as comment_edited_at
+from users u
+left join ratings r on r.book_id = sqlc.arg(book_id) and r.user_id = u.id
+left join comments c on c.book_id = sqlc.arg(book_id) and c.user_id = u.id
+                    and c.deleted_at is null
+where u.deleted_at is null
+  and (r.user_id is not null or c.id is not null)
+order by u.id;

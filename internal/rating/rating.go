@@ -1,5 +1,6 @@
 // Package rating holds members' scores for books: any member can score any
-// book from 1 to 10, change that score, and read the book's average.
+// book from 1 to 10, change that score, and read the book's summary: its
+// average and every active member's review (score and comment).
 package rating
 
 import (
@@ -7,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/joacoague15/mate-literario-server/internal/account"
 )
@@ -28,12 +30,21 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string { return e.Message }
 
-// Totals is what the store knows about a book's ratings, as seen by one
-// member. Count and Sum cover active members only.
-type Totals struct {
-	Count int64
-	Sum   int64
-	Own   *int // the member's own score; nil when they have not rated
+// Review is one active member's review of a book: their score, their
+// comment, or both.
+type Review struct {
+	UserID      int64
+	DisplayName string
+	Score       *int     // nil when the member has not rated the book
+	Comment     *Comment // nil when the member has no live comment on it
+}
+
+// Comment is a member's live comment on the book.
+type Comment struct {
+	ID        int64
+	Body      string
+	CreatedAt time.Time
+	EditedAt  *time.Time // nil until the first edit
 }
 
 // Summary is a book's rating as shown to one member.
@@ -41,7 +52,8 @@ type Summary struct {
 	BookID    int64
 	Average   *float64 // nil when nobody has rated
 	Count     int64
-	YourScore *int // nil when the caller has not rated
+	YourScore *int     // nil when the caller has not rated
+	Reviews   []Review // ordered by user id; empty when nobody rated or commented
 }
 
 // Store persists ratings.
@@ -49,9 +61,9 @@ type Store interface {
 	// Rate sets userID's score for bookID, replacing any earlier one, or
 	// returns ErrBookNotFound.
 	Rate(ctx context.Context, bookID, userID int64, score int) error
-	// Totals returns the book's rating count and sum over active members and
-	// userID's own score, or ErrBookNotFound.
-	Totals(ctx context.Context, bookID, userID int64) (Totals, error)
+	// Reviews returns one entry per active member who rated or commented on
+	// bookID, ordered by user id, or ErrBookNotFound.
+	Reviews(ctx context.Context, bookID int64) ([]Review, error)
 }
 
 // Service holds the rating rules.
@@ -76,13 +88,29 @@ func (s *Service) Rate(ctx context.Context, caller account.Identity, bookID int6
 	return s.Get(ctx, caller, bookID)
 }
 
-// Get returns a book's rating summary as seen by the caller.
+// Get returns a book's rating summary as seen by the caller. Count, the
+// average and the caller's score all come from the same reviews, so they
+// always agree with the list.
 func (s *Service) Get(ctx context.Context, caller account.Identity, bookID int64) (Summary, error) {
-	t, err := s.store.Totals(ctx, bookID, caller.UserID)
+	reviews, err := s.store.Reviews(ctx, bookID)
 	if err != nil {
 		return Summary{}, fmt.Errorf("get rating summary: %w", err)
 	}
-	return Summary{BookID: bookID, Average: average(t.Sum, t.Count), Count: t.Count, YourScore: t.Own}, nil
+	sum := Summary{BookID: bookID, Reviews: reviews}
+	var total int64
+	for _, r := range reviews {
+		if r.Score == nil {
+			continue
+		}
+		sum.Count++
+		total += int64(*r.Score)
+		if r.UserID == caller.UserID {
+			own := *r.Score
+			sum.YourScore = &own
+		}
+	}
+	sum.Average = average(total, sum.Count)
+	return sum, nil
 }
 
 // average returns sum/count rounded to one decimal place, half away from

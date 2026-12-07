@@ -3,7 +3,9 @@ package rating
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/joacoague15/mate-literario-server/internal/account"
 )
@@ -16,17 +18,21 @@ var (
 // knownBook is the only book the fake store has.
 const knownBook = 3
 
-// fakeStore keeps one score per (book, user) in memory. Every user is active:
-// leaving removed members out of the totals is the SQL's job. writes counts
-// the calls that change a row. err, when set, fails every call.
+// fakeStore keeps one score and at most one live comment per (book, user) in
+// memory, like the ratings primary key and comments_one_live_per_member.
+// Every user is active: leaving removed members out is the SQL's job. writes
+// counts the calls that change a row. err, when set, fails every call.
 type fakeStore struct {
-	scores map[[2]int64]int
-	err    error
-	writes int
+	scores   map[[2]int64]int
+	comments map[[2]int64]Comment
+	err      error
+	writes   int
 }
 
+var names = map[int64]string{7: "Ana", 8: "Beto", 9: "Caro"}
+
 func newFakeStore() *fakeStore {
-	return &fakeStore{scores: map[[2]int64]int{}}
+	return &fakeStore{scores: map[[2]int64]int{}, comments: map[[2]int64]Comment{}}
 }
 
 func (f *fakeStore) Rate(_ context.Context, bookID, userID int64, score int) error {
@@ -41,26 +47,40 @@ func (f *fakeStore) Rate(_ context.Context, bookID, userID int64, score int) err
 	return nil
 }
 
-func (f *fakeStore) Totals(_ context.Context, bookID, userID int64) (Totals, error) {
+// Reviews returns one entry per user with a score or a comment on the book,
+// ordered by user id, as ListBookReviews does.
+func (f *fakeStore) Reviews(_ context.Context, bookID int64) ([]Review, error) {
 	if f.err != nil {
-		return Totals{}, f.err
+		return nil, f.err
 	}
 	if bookID != knownBook {
-		return Totals{}, ErrBookNotFound
+		return nil, ErrBookNotFound
 	}
-	var t Totals
+	byUser := map[int64]*Review{}
+	entry := func(userID int64) *Review {
+		if byUser[userID] == nil {
+			byUser[userID] = &Review{UserID: userID, DisplayName: names[userID]}
+		}
+		return byUser[userID]
+	}
 	for key, score := range f.scores {
-		if key[0] != bookID {
-			continue
-		}
-		t.Count++
-		t.Sum += int64(score)
-		if key[1] == userID {
-			own := score
-			t.Own = &own
+		if key[0] == bookID {
+			s := score
+			entry(key[1]).Score = &s
 		}
 	}
-	return t, nil
+	for key, c := range f.comments {
+		if key[0] == bookID {
+			c := c
+			entry(key[1]).Comment = &c
+		}
+	}
+	reviews := make([]Review, 0, len(byUser))
+	for _, r := range byUser {
+		reviews = append(reviews, *r)
+	}
+	sort.Slice(reviews, func(i, j int) bool { return reviews[i].UserID < reviews[j].UserID })
+	return reviews, nil
 }
 
 func ptr(n int) *int { return &n }
@@ -128,6 +148,75 @@ func TestRate(t *testing.T) {
 	wantSummary(t, got, 9, 2, 10)
 	if len(store.scores) != 2 {
 		t.Errorf("stored ratings = %d, want 2", len(store.scores))
+	}
+}
+
+var caro = account.Identity{SessionID: 3, UserID: 9}
+
+func TestReviews(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	svc := NewService(store)
+
+	// An unrated, uncommented book: an empty list, no average.
+	got, err := svc.Get(ctx, ana, knownBook)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Reviews == nil || len(got.Reviews) != 0 {
+		t.Errorf("reviews = %#v, want an empty, non-nil list", got.Reviews)
+	}
+
+	// Beto rates without commenting, Ana rates and comments, Caro only
+	// comments. Comments are written by the comment package; here they are
+	// put straight into the fake, as the shared table would hold them.
+	created := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
+	edited := created.Add(time.Hour)
+	if _, err := svc.Rate(ctx, beto, knownBook, ptr(6)); err != nil {
+		t.Fatalf("Rate: %v", err)
+	}
+	if _, err := svc.Rate(ctx, ana, knownBook, ptr(8)); err != nil {
+		t.Fatalf("Rate: %v", err)
+	}
+	store.comments[[2]int64{knownBook, ana.UserID}] = Comment{ID: 41, Body: "Slow start.", CreatedAt: created, EditedAt: &edited}
+	store.comments[[2]int64{knownBook, caro.UserID}] = Comment{ID: 44, Body: "Loved it.", CreatedAt: created}
+
+	// Caro's comment without a score is listed but not counted.
+	got, err = svc.Get(ctx, caro, knownBook)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	wantSummary(t, got, 7, 2, 0)
+	if len(got.Reviews) != 3 {
+		t.Fatalf("reviews = %+v, want 3 entries", got.Reviews)
+	}
+	ana7, beto8, caro9 := got.Reviews[0], got.Reviews[1], got.Reviews[2]
+	if ana7.UserID != 7 || beto8.UserID != 8 || caro9.UserID != 9 {
+		t.Errorf("order = %d, %d, %d; want 7, 8, 9 (by user id)", ana7.UserID, beto8.UserID, caro9.UserID)
+	}
+	if ana7.DisplayName != "Ana" || ana7.Score == nil || *ana7.Score != 8 || ana7.Comment == nil || ana7.Comment.ID != 41 || ana7.Comment.EditedAt == nil {
+		t.Errorf("Ana's review = %+v, want score 8 and edited comment 41", ana7)
+	}
+	if beto8.Score == nil || *beto8.Score != 6 || beto8.Comment != nil {
+		t.Errorf("Beto's review = %+v, want score 6 and no comment", beto8)
+	}
+	if caro9.Score != nil || caro9.Comment == nil || caro9.Comment.Body != "Loved it." {
+		t.Errorf("Caro's review = %+v, want no score and her comment", caro9)
+	}
+
+	// your_score is the caller's own entry.
+	if got, err = svc.Get(ctx, ana, knownBook); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	wantSummary(t, got, 7, 2, 8)
+
+	// Rate answers with the same summary, list included.
+	if got, err = svc.Rate(ctx, caro, knownBook, ptr(10)); err != nil {
+		t.Fatalf("Rate: %v", err)
+	}
+	wantSummary(t, got, 8, 3, 10)
+	if len(got.Reviews) != 3 || got.Reviews[2].Score == nil || *got.Reviews[2].Score != 10 || got.Reviews[2].Comment == nil {
+		t.Errorf("reviews after Caro rates = %+v, want her score 10 and her comment", got.Reviews)
 	}
 }
 

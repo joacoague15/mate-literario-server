@@ -1143,8 +1143,9 @@ paths:
       responses:
         "200":
           description: |
-            The book's rating summary after the change; `your_score` is the
-            score just sent. The same answer for a first rating and a change.
+            The book's rating summary after the change, `reviews` included;
+            `your_score` is the score just sent. The same answer for a first
+            rating and a change.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RatingSummary" }
@@ -1158,9 +1159,10 @@ paths:
       operationId: getBookRating
       summary: View a book's rating
       description: |
-        Any member. The book's average score, how many members rated it, and
-        the caller's own score. Other members' individual scores are never
-        returned.
+        Any member. The book's average score, how many members rated it, the
+        caller's own score, and `reviews`: every active member's score and
+        comment, visible to all members. A comment's `id` is the one to use
+        with `PUT` and `DELETE /v1/comments/{id}`.
       security:
         - bearerAuth: []
       parameters:
@@ -1996,8 +1998,11 @@ components:
       type: object
       description: |
         A book's rating as shown to the caller. Ratings of removed members stay
-        stored but are not counted in `count` or `average`.
-      required: [book_id, average, count, your_score]
+        stored but are not counted in `count` or `average`, and removed
+        members are not listed in `reviews`. All four figures are read
+        together, so `count` always equals the number of `reviews` with a
+        score.
+      required: [book_id, average, count, your_score, reviews]
       properties:
         book_id: { type: string, examples: ["3"] }
         average:
@@ -2020,6 +2025,55 @@ components:
           maximum: 10
           description: The caller's own score; `null` if they have not rated the book.
           examples: [8]
+        reviews:
+          type: array
+          description: |
+            Always an array. One entry per active member who rated the book,
+            commented on it, or both; ordered by user id. Not paginated: it
+            holds at most one entry per member.
+          items: { $ref: "#/components/schemas/RatingReview" }
+
+    RatingReview:
+      type: object
+      description: One active member's review of a book.
+      required: [user_id, display_name, score, comment]
+      properties:
+        user_id: { type: string, examples: ["7"] }
+        display_name:
+          type: string
+          description: Member-entered plain text; render as text, never as HTML.
+          examples: [Ana]
+        score:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 10
+          description: The member's score; `null` if they commented without rating.
+          examples: [8]
+        comment:
+          description: The member's live comment on the book; `null` if they have none.
+          oneOf:
+            - $ref: "#/components/schemas/ReviewComment"
+            - type: "null"
+
+    ReviewComment:
+      type: object
+      description: A member's comment, as listed in a review.
+      required: [id, body, created_at, edited_at]
+      properties:
+        id:
+          type: string
+          description: The comment's id, for `PUT` and `DELETE /v1/comments/{id}`.
+          examples: ["41"]
+        body:
+          type: string
+          description: Member-entered plain text; render as text, never as HTML.
+          examples: ["Slow start, brilliant ending."]
+        created_at: { type: string, format: date-time, examples: ["2026-12-07T21:33:07Z"] }
+        edited_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the comment was last edited; `null` if it never was.
+          examples: ["2026-12-07T22:10:00Z"]
 
     BookFile:
       type: object

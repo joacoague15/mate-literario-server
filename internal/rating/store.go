@@ -2,10 +2,8 @@ package rating
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/joacoague15/mate-literario-server/internal/rating/ratingdb"
@@ -34,28 +32,21 @@ func (s *PgStore) Rate(ctx context.Context, bookID, userID int64, score int) err
 	return nil
 }
 
-// Totals reads the book's count and sum, then the member's own score.
-func (s *PgStore) Totals(ctx context.Context, bookID, userID int64) (Totals, error) {
+// Reviews reads the book's reviews in one statement, so the summary built
+// from them is consistent.
+func (s *PgStore) Reviews(ctx context.Context, bookID int64) ([]Review, error) {
 	if err := s.requireBook(ctx, bookID); err != nil {
-		return Totals{}, err
+		return nil, err
 	}
-	row, err := s.q.GetRatingTotals(ctx, bookID)
+	rows, err := s.q.ListBookReviews(ctx, bookID)
 	if err != nil {
-		return Totals{}, fmt.Errorf("select rating totals: %w", err)
+		return nil, fmt.Errorf("select reviews: %w", err)
 	}
-	t := Totals{Count: row.RatingCount, Sum: row.ScoreSum}
-
-	score, err := s.q.GetOwnScore(ctx, ratingdb.GetOwnScoreParams{BookID: bookID, UserID: userID})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		// The member has not rated the book.
-	case err != nil:
-		return Totals{}, fmt.Errorf("select own score: %w", err)
-	default:
-		own := int(score)
-		t.Own = &own
+	reviews := make([]Review, len(rows))
+	for i, r := range rows {
+		reviews[i] = toReview(r)
 	}
-	return t, nil
+	return reviews, nil
 }
 
 func (s *PgStore) requireBook(ctx context.Context, bookID int64) error {
@@ -67,4 +58,23 @@ func (s *PgStore) requireBook(ctx context.Context, bookID int64) error {
 		return ErrBookNotFound
 	}
 	return nil
+}
+
+// toReview maps a row; the score and the comment columns are null when the
+// member has no score or no live comment.
+func toReview(r ratingdb.ListBookReviewsRow) Review {
+	rv := Review{UserID: r.UserID, DisplayName: r.DisplayName}
+	if r.Score.Valid {
+		score := int(r.Score.Int16)
+		rv.Score = &score
+	}
+	if r.CommentID.Valid {
+		c := &Comment{ID: r.CommentID.Int64, Body: r.CommentBody.String, CreatedAt: r.CommentCreatedAt.Time}
+		if r.CommentEditedAt.Valid {
+			editedAt := r.CommentEditedAt.Time
+			c.EditedAt = &editedAt
+		}
+		rv.Comment = c
+	}
+	return rv
 }

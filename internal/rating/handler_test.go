@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joacoague15/mate-literario-server/internal/account"
 )
@@ -64,34 +65,61 @@ func wantError(t *testing.T, w *httptest.ResponseRecorder, status int, code, mes
 	}
 }
 
+const (
+	ana7  = `{"user_id":"7","display_name":"Ana","score":7,"comment":null}`
+	ana10 = `{"user_id":"7","display_name":"Ana","score":10,"comment":null}`
+	beto8 = `{"user_id":"8","display_name":"Beto","score":8,"comment":null}`
+)
+
 func TestRatingRoutes(t *testing.T) {
 	store := newFakeStore()
 	anaMux := newTestMux(t, store, withCaller(ana))
 	betoMux := newTestMux(t, store, withCaller(beto))
 
 	w := serve(anaMux, "GET", "/v1/books/3/rating", "")
-	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":null,"count":0,"your_score":null}`)
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":null,"count":0,"your_score":null,"reviews":[]}`)
 	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
 
 	w = serve(anaMux, "PUT", "/v1/books/3/rating", `{"score":7}`)
-	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7,"count":1,"your_score":7}`)
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7,"count":1,"your_score":7,"reviews":[`+ana7+`]}`)
 
 	w = serve(betoMux, "GET", "/v1/books/3/rating", "")
-	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7,"count":1,"your_score":null}`)
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7,"count":1,"your_score":null,"reviews":[`+ana7+`]}`)
 
 	w = serve(betoMux, "PUT", "/v1/books/3/rating", `{"score":8}`)
-	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7.5,"count":2,"your_score":8}`)
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7.5,"count":2,"your_score":8,"reviews":[`+ana7+`,`+beto8+`]}`)
 
 	// A change, then the same request again as a retry.
 	for i := 0; i < 2; i++ {
 		w = serve(anaMux, "PUT", "/v1/books/3/rating", `{"score":10}`)
-		wantBody(t, w, http.StatusOK, `{"book_id":"3","average":9,"count":2,"your_score":10}`)
+		wantBody(t, w, http.StatusOK, `{"book_id":"3","average":9,"count":2,"your_score":10,"reviews":[`+ana10+`,`+beto8+`]}`)
 	}
 
 	w = serve(anaMux, "GET", "/v1/books/3/rating", "")
-	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":9,"count":2,"your_score":10}`)
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":9,"count":2,"your_score":10,"reviews":[`+ana10+`,`+beto8+`]}`)
+}
+
+func TestRatingRouteWithComments(t *testing.T) {
+	store := newFakeStore()
+	store.scores[[2]int64{knownBook, beto.UserID}] = 8
+	created := time.Date(2026, 12, 7, 21, 0, 0, 0, time.FixedZone("ART", -3*60*60))
+	edited := created.Add(time.Hour)
+	store.comments[[2]int64{knownBook, beto.UserID}] = Comment{ID: 41, Body: "Slow start.", CreatedAt: created}
+	store.comments[[2]int64{knownBook, caro.UserID}] = Comment{ID: 44, Body: "Loved it.", CreatedAt: created, EditedAt: &edited}
+
+	beto8WithComment := `{"user_id":"8","display_name":"Beto","score":8,"comment":{"id":"41","body":"Slow start.","created_at":"2026-12-08T00:00:00Z","edited_at":null}}`
+	caroCommentOnly := `{"user_id":"9","display_name":"Caro","score":null,"comment":{"id":"44","body":"Loved it.","created_at":"2026-12-08T00:00:00Z","edited_at":"2026-12-08T01:00:00Z"}}`
+
+	// Caro commented but has not rated: listed, not counted.
+	w := serve(newTestMux(t, store, withCaller(caro)), "GET", "/v1/books/3/rating", "")
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":8,"count":1,"your_score":null,"reviews":[`+beto8WithComment+`,`+caroCommentOnly+`]}`)
+
+	// PUT answers with the same shape, Caro's comment kept next to her score.
+	w = serve(newTestMux(t, store, withCaller(caro)), "PUT", "/v1/books/3/rating", `{"score":6}`)
+	caroBoth := `{"user_id":"9","display_name":"Caro","score":6,"comment":{"id":"44","body":"Loved it.","created_at":"2026-12-08T00:00:00Z","edited_at":"2026-12-08T01:00:00Z"}}`
+	wantBody(t, w, http.StatusOK, `{"book_id":"3","average":7,"count":2,"your_score":6,"reviews":[`+beto8WithComment+`,`+caroBoth+`]}`)
 }
 
 func TestRateRouteErrors(t *testing.T) {

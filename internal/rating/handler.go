@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/joacoague15/mate-literario-server/internal/account"
 	"github.com/joacoague15/mate-literario-server/internal/api"
@@ -36,10 +37,25 @@ type ratingRequest struct {
 }
 
 type summaryResponse struct {
-	BookID    string   `json:"book_id"`
-	Average   *float64 `json:"average"` // null, never omitted, when nobody has rated
-	Count     int64    `json:"count"`
-	YourScore *int     `json:"your_score"` // null, never omitted, when the caller has not rated
+	BookID    string           `json:"book_id"`
+	Average   *float64         `json:"average"` // null, never omitted, when nobody has rated
+	Count     int64            `json:"count"`
+	YourScore *int             `json:"your_score"` // null, never omitted, when the caller has not rated
+	Reviews   []reviewResponse `json:"reviews"`    // [] when empty, never null
+}
+
+type reviewResponse struct {
+	UserID      string           `json:"user_id"`
+	DisplayName string           `json:"display_name"`
+	Score       *int             `json:"score"`   // null, never omitted, when the member has not rated
+	Comment     *commentResponse `json:"comment"` // null, never omitted, when the member has no comment
+}
+
+type commentResponse struct {
+	ID        string  `json:"id"`
+	Body      string  `json:"body"`
+	CreatedAt string  `json:"created_at"`
+	EditedAt  *string `json:"edited_at"` // null, never omitted, until the first edit
 }
 
 func (h *Handler) rate(w http.ResponseWriter, r *http.Request) {
@@ -115,10 +131,31 @@ func writeBookNotFound(w http.ResponseWriter) {
 }
 
 func toSummaryResponse(s Summary) summaryResponse {
-	return summaryResponse{
+	resp := summaryResponse{
 		BookID:    strconv.FormatInt(s.BookID, 10),
 		Average:   s.Average,
 		Count:     s.Count,
 		YourScore: s.YourScore,
+		Reviews:   make([]reviewResponse, len(s.Reviews)),
 	}
+	for i, r := range s.Reviews {
+		resp.Reviews[i] = reviewResponse{
+			UserID:      strconv.FormatInt(r.UserID, 10),
+			DisplayName: r.DisplayName,
+			Score:       r.Score,
+		}
+		if r.Comment != nil {
+			c := &commentResponse{
+				ID:        strconv.FormatInt(r.Comment.ID, 10),
+				Body:      r.Comment.Body,
+				CreatedAt: r.Comment.CreatedAt.UTC().Format(time.RFC3339),
+			}
+			if r.Comment.EditedAt != nil {
+				editedAt := r.Comment.EditedAt.UTC().Format(time.RFC3339)
+				c.EditedAt = &editedAt
+			}
+			resp.Reviews[i].Comment = c
+		}
+	}
+	return resp
 }

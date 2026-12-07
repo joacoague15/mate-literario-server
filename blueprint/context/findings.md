@@ -973,7 +973,12 @@ project's scale.
 statement timeout on the pool in `internal/database`, or one request-scoped
 `context.WithTimeout` with `defer cancel()` in shared middleware. Current
 requirement lost: None.
-**Resolution:**
+**Resolution:** 2026-12-07 /audit independent (scope: current; Feature 21)
+re-examined, status unchanged. `Totals`, `GetRatingTotals` and `GetOwnScore`
+are gone. `PgStore.Reviews` (store.go:37) now passes the request context
+to `BookExists` and `ListBookReviews` with no deadline, so a `PUT` runs four
+statements instead of five. The spec lists deadlines as out of scope for
+Feature 21. The drift is still present, and the low impact still holds.
 
 ### F-38 [P3] open - Rating SQL and the removed-member rule have no recorded evidence
 
@@ -1004,7 +1009,19 @@ spec or here what step 5's live run returned (in particular `count` and
 `ratings` row after a changed score), or record that it was not run. Longer
 term, one opt-in integration test package would close this whole class.
 Current requirement lost: None.
-**Resolution:**
+**Resolution:** 2026-12-07 /audit independent (scope: current; Feature 21)
+re-examined, status unchanged. Feature 21 deleted `GetRatingTotals`,
+`GetOwnScore` and the `pgx.ErrNoRows` branch. Both counting and the
+removed-member rule now come from `ListBookReviews` (queries.sql:12-27).
+The spec's step 4 now records a live run against a throwaway Postgres.
+Before the removal it showed `count` 3 and `average` 5.3. After
+`DELETE /v1/users/4` it showed `count` 2 and `average` 7, with the removed
+member gone from `reviews`. A changed score (8 -> 9) moved `average` to 7.5.
+So the gap this finding described now has recorded evidence. The stored
+`updated_at` after a change was not observed. There is still no automated
+test: `go test -cover ./internal/rating/` reports 70.3%, and `store.go`
+(including `toReview`) is not exercised. The builder can mark this `fixed`
+if the step 4 record is accepted as the promised evidence.
 
 ### F-39 [P3] open - Book file store database calls run without a deadline
 

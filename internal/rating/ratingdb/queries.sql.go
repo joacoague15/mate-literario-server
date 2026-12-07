@@ -7,6 +7,8 @@ package ratingdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const bookExists = `-- name: BookExists :one
@@ -20,47 +22,60 @@ func (q *Queries) BookExists(ctx context.Context, id int64) (bool, error) {
 	return exists, err
 }
 
-const getOwnScore = `-- name: GetOwnScore :one
-select score
-from ratings
-where book_id = $1
-  and user_id = $2
+const listBookReviews = `-- name: ListBookReviews :many
+select u.id as user_id, u.display_name, r.score,
+       c.id as comment_id, c.body as comment_body,
+       c.created_at as comment_created_at, c.edited_at as comment_edited_at
+from users u
+left join ratings r on r.book_id = $1 and r.user_id = u.id
+left join comments c on c.book_id = $1 and c.user_id = u.id
+                    and c.deleted_at is null
+where u.deleted_at is null
+  and (r.user_id is not null or c.id is not null)
+order by u.id
 `
 
-type GetOwnScoreParams struct {
-	BookID int64
-	UserID int64
+type ListBookReviewsRow struct {
+	UserID           int64
+	DisplayName      string
+	Score            pgtype.Int2
+	CommentID        pgtype.Int8
+	CommentBody      pgtype.Text
+	CommentCreatedAt pgtype.Timestamptz
+	CommentEditedAt  pgtype.Timestamptz
 }
 
-// No row means the member has not rated the book.
-func (q *Queries) GetOwnScore(ctx context.Context, arg GetOwnScoreParams) (int16, error) {
-	row := q.db.QueryRow(ctx, getOwnScore, arg.BookID, arg.UserID)
-	var score int16
-	err := row.Scan(&score)
-	return score, err
-}
-
-const getRatingTotals = `-- name: GetRatingTotals :one
-select count(*)::bigint as rating_count,
-       coalesce(sum(r.score), 0)::bigint as score_sum
-from ratings r
-join users u on u.id = r.user_id
-where r.book_id = $1
-  and u.deleted_at is null
-`
-
-type GetRatingTotalsRow struct {
-	RatingCount int64
-	ScoreSum    int64
-}
-
-// Ratings of removed members stay stored but are not counted, like their
-// votes. The average is derived from these two integers in Go.
-func (q *Queries) GetRatingTotals(ctx context.Context, bookID int64) (GetRatingTotalsRow, error) {
-	row := q.db.QueryRow(ctx, getRatingTotals, bookID)
-	var i GetRatingTotalsRow
-	err := row.Scan(&i.RatingCount, &i.ScoreSum)
-	return i, err
+// One row per active member who rated the book, commented on it, or both.
+// The whole rating summary (count, average, the caller's score) is derived
+// from these rows, so it always agrees with the list. Removed members are
+// left out, like their votes; soft-deleted comments never appear. The ratings
+// primary key and comments_one_live_per_member keep it to one row per member.
+func (q *Queries) ListBookReviews(ctx context.Context, bookID int64) ([]ListBookReviewsRow, error) {
+	rows, err := q.db.Query(ctx, listBookReviews, bookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBookReviewsRow
+	for rows.Next() {
+		var i ListBookReviewsRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.DisplayName,
+			&i.Score,
+			&i.CommentID,
+			&i.CommentBody,
+			&i.CommentCreatedAt,
+			&i.CommentEditedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertRating = `-- name: UpsertRating :exec

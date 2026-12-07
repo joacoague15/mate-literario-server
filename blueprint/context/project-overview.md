@@ -59,6 +59,11 @@ Before the UI (features 1-15 are built):
 18. **Member names** - responses show the display name of who proposed each book and who attended each meeting.
 19. **Book covers** - a cover image for each book, shown with the book.
 
+After the UI review:
+
+20. **One comment per book** - each member has at most one live comment per book; a second one is refused.
+21. **Public reviews** - the rating summary lists every member's score and comment for the book.
+
 Not in the MVP: UI, reminders, more XP rules, native mobile.
 
 ## Data model

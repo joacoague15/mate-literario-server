@@ -1,6 +1,15 @@
 -- name: BookExists :one
 select exists (select 1 from books where id = $1);
 
+-- name: GetBookReviewability :one
+-- A book is reviewable once any of its proposals is being read or was read.
+-- Proposals are never deleted and only move forward, so a reviewable book
+-- stays reviewable.
+select exists (select 1 from books b where b.id = sqlc.arg(book_id))::boolean as book_exists,
+       exists (select 1 from proposals p
+               where p.book_id = sqlc.arg(book_id)
+                 and p.status in ('currently_reading', 'already_read'))::boolean as reviewable;
+
 -- name: UpsertRating :exec
 -- One rating per member per book: a second score replaces the first.
 insert into ratings (book_id, user_id, score)

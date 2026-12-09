@@ -264,6 +264,15 @@ target cf73073): still open; unchanged. Feature 13 is the first code to query
 `ratings`, and both queries lead with `book_id` (`GetRatingTotals`,
 internal/rating/queries.sql:15; `GetOwnScore`, :24), which the primary key
 `(book_id, user_id)` serves. Nothing queries `ratings` by `user_id` alone.
+Re-examined 2026-12-09 by /audit (scope: current, Feature 22): still open;
+P3 stands. Feature 22 adds the query this finding anticipated:
+`GetBookReviewability` (internal/rating/queries.sql:4,
+internal/comment/queries.sql:4) runs `exists (... from proposals where
+book_id = $1 and status in ('currently_reading', 'already_read'))` on every
+rating write and every new comment. Neither partial proposals index covers
+`already_read`, so it scans `proposals`. The table holds a few rows per book
+for one club, so the cost is negligible; `proposals (book_id)` remains the
+first index to add if the club's history grows.
 
 ### F-13 [P3] open - Proposal store database calls run without a deadline
 
@@ -1456,4 +1465,47 @@ book ids) and add one assertion to `TestCreateOnePerBook`: Ana can comment on
 the other book while her comment on `knownBook` is live. Rename or drop the
 vacuous handler case, or note that the order is guaranteed by the store.
 Current requirement lost: None.
+**Resolution:**
+
+### F-54 [P3] open - schema.md still records that comments and ratings are allowed on any book
+
+**File:** blueprint/reference/schema.md:227
+**Found:** 2026-12-09 by /audit (scope: current; lens: quality)
+**Why it matters:** Under "Decisions on record", schema.md says "Comments and
+ratings attach to the book, and are allowed on any book." Feature 22 reverses
+that decision: a new rating or comment needs a book the club is reading or
+has read (`ErrBookNotRead`, 409 `book_not_read`). The code, `openapi.yaml`,
+the package docs and the overview now agree with each other, but the schema
+reference contradicts them, and a later feature that reads its decisions will
+plan against the old rule.
+**Suggested fix:** Change the line to say comments and ratings attach to the
+book, and new ones are allowed only once one of its proposals is
+`currently_reading` or `already_read`; existing ones stay, and comments stay
+editable and deletable. Current requirement lost: None.
+**Resolution:**
+
+### F-55 [P3] open - The reviewability query and the store's check order have never run against a database
+
+**File:** internal/comment/store.go:36
+**Found:** 2026-12-09 by /audit (scope: current; lens: tests)
+**Why it matters:** The rule lives entirely in SQL and in `PgStore`:
+`GetBookReviewability` (internal/rating/queries.sql:4,
+internal/comment/queries.sql:4) decides reviewability, and `PgStore.Rate`
+(internal/rating/store.go:25) and `PgStore.Create` (internal/comment/store.go:36)
+order the checks (404, then `book_not_read`, then the insert whose unique
+violation becomes `already_commented`). The unit tests use fake stores that
+hard-code book 4 as not reviewable, so they prove the service passes the
+error through and the handlers map it to 409, but not that the query reads
+the enum and the status filter correctly, nor that `book_not_read` really
+wins over `already_commented`. `TestCreateRouteBookNotRead`'s "wins over
+already commented" and `TestCreateBookNotRead`'s matching assertion test the
+fake's own ordering, the same pattern as F-53. The spec's Testing section
+states the SQL is not covered, and no manual run is recorded. Same class as
+F-34 and F-38.
+**Suggested fix:** Before `/complete`, run the spec's Try-it-now path against
+`docker compose up --build` (catalog-only or proposed book -> 409; after an
+admin starts a reading of it -> 200 on rating and 201 on comment) and record
+it in the spec. In the tests, either rename the precedence cases to say they
+check the handler's mapping, or add a comment that the order is guaranteed by
+`PgStore`. Current requirement lost: None.
 **Resolution:**

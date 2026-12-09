@@ -116,6 +116,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		api.WriteError(w, http.StatusUnprocessableEntity, "validation_failed", verr.Message)
 	case errors.Is(err, ErrBookNotFound):
 		writeBookNotFound(w)
+	case errors.Is(err, ErrBookNotRead):
+		api.WriteError(w, http.StatusConflict, "book_not_read", ErrBookNotRead.Error())
 	default:
 		h.internalError(w, err)
 	}

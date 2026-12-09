@@ -1,6 +1,6 @@
 // Package comment holds members' comments on books: any member can comment on
-// any book and read a book's comments, and only the author can edit or delete
-// a comment.
+// a book the club is reading or has read and read any book's comments, and
+// only the author can edit or delete a comment.
 package comment
 
 import (
@@ -31,6 +31,10 @@ var (
 	ErrBookNotFound = errors.New("book not found")
 	// ErrForbidden means the caller is not the comment's author.
 	ErrForbidden = errors.New("you can only change your own comments")
+	// ErrBookNotRead is returned when commenting on a book that none of its
+	// proposals has taken to currently_reading or already_read. Its text is
+	// sent to clients.
+	ErrBookNotRead = errors.New("this book can be reviewed only once the club is reading it or has read it")
 	// ErrAlreadyCommented is returned when the caller already has a live
 	// comment on the book. Its text is sent to clients.
 	ErrAlreadyCommented = errors.New("you have already commented on this book")
@@ -64,8 +68,9 @@ type Page struct {
 // Store persists comments.
 type Store interface {
 	// Create inserts userID's comment on bookID. It returns ErrBookNotFound
-	// for an unknown book and ErrAlreadyCommented when userID already has a
-	// live comment on bookID.
+	// for an unknown book, ErrBookNotRead when the club is not reading the
+	// book and has not read it, and ErrAlreadyCommented when userID already
+	// has a live comment on bookID, in that order.
 	Create(ctx context.Context, bookID, userID int64, body string) (Comment, error)
 	// List returns up to limit live comments of bookID with an id above
 	// afterID, ordered by id, or ErrBookNotFound.

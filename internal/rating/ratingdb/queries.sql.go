@@ -22,6 +22,28 @@ func (q *Queries) BookExists(ctx context.Context, id int64) (bool, error) {
 	return exists, err
 }
 
+const getBookReviewability = `-- name: GetBookReviewability :one
+select exists (select 1 from books b where b.id = $1)::boolean as book_exists,
+       exists (select 1 from proposals p
+               where p.book_id = $1
+                 and p.status in ('currently_reading', 'already_read'))::boolean as reviewable
+`
+
+type GetBookReviewabilityRow struct {
+	BookExists bool
+	Reviewable bool
+}
+
+// A book is reviewable once any of its proposals is being read or was read.
+// Proposals are never deleted and only move forward, so a reviewable book
+// stays reviewable.
+func (q *Queries) GetBookReviewability(ctx context.Context, bookID int64) (GetBookReviewabilityRow, error) {
+	row := q.db.QueryRow(ctx, getBookReviewability, bookID)
+	var i GetBookReviewabilityRow
+	err := row.Scan(&i.BookExists, &i.Reviewable)
+	return i, err
+}
+
 const listBookReviews = `-- name: ListBookReviews :many
 select u.id as user_id, u.display_name, r.score,
        c.id as comment_id, c.body as comment_body,

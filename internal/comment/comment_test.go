@@ -19,8 +19,13 @@ var (
 	editedAt  = time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC)
 )
 
-// knownBook is the only book the fake store has.
-const knownBook = 3
+// knownBook is a book the club is reading or has read; proposedBook exists but
+// is only proposed, so it cannot get new comments. The fake store has no
+// other book.
+const (
+	knownBook    = 3
+	proposedBook = 4
+)
 
 // fakeStore keeps comments in memory, with soft delete. writes counts the
 // calls that change a row. err, when set, fails every call.
@@ -39,6 +44,9 @@ var names = map[int64]string{1: "Admin", 7: "Ana", 8: "Beto"}
 func (f *fakeStore) Create(_ context.Context, bookID, userID int64, body string) (Comment, error) {
 	if f.err != nil {
 		return Comment{}, f.err
+	}
+	if bookID == proposedBook {
+		return Comment{}, ErrBookNotRead
 	}
 	if bookID != knownBook {
 		return Comment{}, ErrBookNotFound
@@ -60,7 +68,7 @@ func (f *fakeStore) List(_ context.Context, bookID, afterID int64, limit int32) 
 	if f.err != nil {
 		return nil, f.err
 	}
-	if bookID != knownBook {
+	if bookID != knownBook && bookID != proposedBook {
 		return nil, ErrBookNotFound
 	}
 	var out []Comment
@@ -223,6 +231,49 @@ func TestCreateUnknownBook(t *testing.T) {
 	var verr *ValidationError
 	if _, err := NewService(store).Create(context.Background(), ana, 99, ""); !errors.As(err, &verr) {
 		t.Errorf("Create(unknown book, empty body) error = %v, want a ValidationError", err)
+	}
+}
+
+// proposedStore holds Ana's comment 1 on the proposed book, written before
+// comments needed a book the club is reading or has read.
+func proposedStore() *fakeStore {
+	store := &fakeStore{deleted: map[int64]bool{}}
+	store.comments = append(store.comments, Comment{ID: 1, BookID: proposedBook, UserID: ana.UserID, AuthorName: names[ana.UserID], Body: "Can't wait.", CreatedAt: createdAt})
+	return store
+}
+
+func TestCreateBookNotRead(t *testing.T) {
+	ctx := context.Background()
+	store := proposedStore()
+	svc := NewService(store)
+
+	if _, err := svc.Create(ctx, beto, proposedBook, "Looks good."); !errors.Is(err, ErrBookNotRead) {
+		t.Errorf("Create(proposed book) error = %v, want ErrBookNotRead", err)
+	}
+	// Checked before the one-comment rule: Ana already has a live comment.
+	if _, err := svc.Create(ctx, ana, proposedBook, "Again."); !errors.Is(err, ErrBookNotRead) {
+		t.Errorf("Create(proposed book, second comment) error = %v, want ErrBookNotRead", err)
+	}
+	// Validation still comes first.
+	var verr *ValidationError
+	if _, err := svc.Create(ctx, beto, proposedBook, " "); !errors.As(err, &verr) {
+		t.Errorf("Create(proposed book, blank body) error = %v, want a ValidationError", err)
+	}
+	if store.writes != 0 {
+		t.Errorf("store writes = %d, want 0", store.writes)
+	}
+
+	// The existing comment is still listed, and its author can still edit
+	// and delete it.
+	page, err := svc.List(ctx, proposedBook, "", "")
+	if err != nil || len(page.Comments) != 1 {
+		t.Fatalf("List(proposed book) = %+v, %v; want Ana's comment", page, err)
+	}
+	if c, err := svc.Update(ctx, ana, 1, "Started it."); err != nil || c.Body != "Started it." {
+		t.Errorf("Update(comment on proposed book) = %+v, %v; want it edited", c, err)
+	}
+	if err := svc.Delete(ctx, ana, 1); err != nil || !store.deleted[1] {
+		t.Errorf("Delete(comment on proposed book) error = %v, deleted = %v; want it deleted", err, store.deleted[1])
 	}
 }
 

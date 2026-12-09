@@ -21,3 +21,4 @@
 - [x] 19. **Book covers** - a cover image for each book, shown with the book
 - [x] 20. **One comment per book** - each member has at most one live comment per book; a second one is refused
 - [x] 21. **Public reviews** - the rating summary lists every member's score and comment for the book
+- [x] 22. **Review read books only** - a book can be rated or commented on only once the club is reading it or has read it; a book that is only proposed is refused, and existing ratings and comments stay

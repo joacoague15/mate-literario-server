@@ -15,8 +15,12 @@ var (
 	beto = account.Identity{SessionID: 2, UserID: 8}
 )
 
-// knownBook is the only book the fake store has.
-const knownBook = 3
+// knownBook is a book the club is reading or has read; proposedBook exists but
+// is only proposed, so it cannot be rated. The fake store has no other book.
+const (
+	knownBook    = 3
+	proposedBook = 4
+)
 
 // fakeStore keeps one score and at most one live comment per (book, user) in
 // memory, like the ratings primary key and comments_one_live_per_member.
@@ -39,6 +43,9 @@ func (f *fakeStore) Rate(_ context.Context, bookID, userID int64, score int) err
 	if f.err != nil {
 		return f.err
 	}
+	if bookID == proposedBook {
+		return ErrBookNotRead
+	}
 	if bookID != knownBook {
 		return ErrBookNotFound
 	}
@@ -53,7 +60,7 @@ func (f *fakeStore) Reviews(_ context.Context, bookID int64) ([]Review, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if bookID != knownBook {
+	if bookID != knownBook && bookID != proposedBook {
 		return nil, ErrBookNotFound
 	}
 	byUser := map[int64]*Review{}
@@ -272,6 +279,39 @@ func TestUnknownBook(t *testing.T) {
 	}
 	if store.writes != 0 {
 		t.Errorf("store writes = %d, want 0", store.writes)
+	}
+}
+
+func TestBookNotRead(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	// A score given before this rule existed stays.
+	store.scores[[2]int64{proposedBook, beto.UserID}] = 6
+	svc := NewService(store)
+
+	if _, err := svc.Rate(ctx, ana, proposedBook, ptr(5)); !errors.Is(err, ErrBookNotRead) {
+		t.Errorf("Rate(proposed book) error = %v, want ErrBookNotRead", err)
+	}
+	// An existing score cannot be changed either: it is the same write.
+	if _, err := svc.Rate(ctx, beto, proposedBook, ptr(9)); !errors.Is(err, ErrBookNotRead) {
+		t.Errorf("Rate(proposed book, change) error = %v, want ErrBookNotRead", err)
+	}
+	// Validation still comes first.
+	var verr *ValidationError
+	if _, err := svc.Rate(ctx, ana, proposedBook, ptr(0)); !errors.As(err, &verr) {
+		t.Errorf("Rate(proposed book, invalid score) error = %v, want a ValidationError", err)
+	}
+	if store.writes != 0 {
+		t.Errorf("store writes = %d, want 0", store.writes)
+	}
+
+	// Reading the summary is still allowed, with the old score in it.
+	got, err := svc.Get(ctx, ana, proposedBook)
+	if err != nil {
+		t.Fatalf("Get(proposed book): %v", err)
+	}
+	if got.BookID != proposedBook || got.Count != 1 || got.Average == nil || *got.Average != 6 || len(got.Reviews) != 1 || *got.Reviews[0].Score != 6 {
+		t.Errorf("summary = %+v, want Beto's old score 6", got)
 	}
 }
 

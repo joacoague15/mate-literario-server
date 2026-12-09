@@ -19,11 +19,19 @@ func NewStore(pool *pgxpool.Pool) *PgStore {
 	return &PgStore{q: ratingdb.New(pool)}
 }
 
-// Rate upserts the member's score. Books are never deleted, so the existence
-// check and the write need no transaction.
+// Rate upserts the member's score on a reviewable book. Books and proposals
+// are never deleted and a proposal's status only moves forward, so the check
+// and the write need no transaction.
 func (s *PgStore) Rate(ctx context.Context, bookID, userID int64, score int) error {
-	if err := s.requireBook(ctx, bookID); err != nil {
-		return err
+	book, err := s.q.GetBookReviewability(ctx, bookID)
+	if err != nil {
+		return fmt.Errorf("select book reviewability: %w", err)
+	}
+	if !book.BookExists {
+		return ErrBookNotFound
+	}
+	if !book.Reviewable {
+		return ErrBookNotRead
 	}
 	// The service has already limited score to 1-10, so it fits an int16.
 	if err := s.q.UpsertRating(ctx, ratingdb.UpsertRatingParams{BookID: bookID, UserID: userID, Score: int16(score)}); err != nil {

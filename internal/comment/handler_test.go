@@ -134,6 +134,32 @@ func TestCreateRouteAlreadyCommented(t *testing.T) {
 	}
 }
 
+func TestCreateRouteBookNotRead(t *testing.T) {
+	notRead := "this book can be reviewed only once the club is reading it or has read it"
+	tests := []struct {
+		name        string
+		caller      account.Identity
+		body        string
+		wantStatus  int
+		wantCode    string
+		wantMessage string
+	}{
+		{name: "first comment", caller: beto, body: `{"body":"Looks good."}`, wantStatus: 409, wantCode: "book_not_read", wantMessage: notRead},
+		{name: "wins over already commented", caller: ana, body: `{"body":"Again."}`, wantStatus: 409, wantCode: "book_not_read", wantMessage: notRead},
+		{name: "invalid body wins", caller: beto, body: `{"body":""}`, wantStatus: 422, wantCode: "validation_failed", wantMessage: "body must be 1 to 5000 characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := proposedStore() // Ana has live comment 1 on book 4
+			w := serve(newTestMux(t, store, withCaller(tt.caller)), "POST", "/v1/books/4/comments", tt.body)
+			wantError(t, w, tt.wantStatus, tt.wantCode, tt.wantMessage)
+			if store.writes != 0 {
+				t.Errorf("store writes = %d, want 0", store.writes)
+			}
+		})
+	}
+}
+
 func TestListRoute(t *testing.T) {
 	mux := newTestMux(t, seededStore(t), withCaller(beto))
 

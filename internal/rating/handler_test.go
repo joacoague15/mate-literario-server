@@ -146,6 +146,8 @@ func TestRateRouteErrors(t *testing.T) {
 		{name: "invalid score on an unknown book", path: "/v1/books/99/rating", body: `{"score":0}`, wantStatus: 422, wantCode: "validation_failed", wantMessage: badScore},
 		{name: "non-numeric book id", path: "/v1/books/abc/rating", body: `{"score":5}`, wantStatus: 404, wantCode: "not_found", wantMessage: "book not found"},
 		{name: "zero book id", path: "/v1/books/0/rating", body: `{"score":5}`, wantStatus: 404, wantCode: "not_found", wantMessage: "book not found"},
+		{name: "book not read", path: "/v1/books/4/rating", body: `{"score":5}`, wantStatus: 409, wantCode: "book_not_read", wantMessage: "this book can be reviewed only once the club is reading it or has read it"},
+		{name: "invalid score on a book not read", path: "/v1/books/4/rating", body: `{"score":0}`, wantStatus: 422, wantCode: "validation_failed", wantMessage: badScore},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,6 +159,11 @@ func TestRateRouteErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetRouteOnBookNotRead(t *testing.T) {
+	w := serve(newTestMux(t, newFakeStore(), withCaller(ana)), "GET", "/v1/books/4/rating", "")
+	wantBody(t, w, http.StatusOK, `{"book_id":"4","average":null,"count":0,"your_score":null,"reviews":[]}`)
 }
 
 func TestGetRouteErrors(t *testing.T) {

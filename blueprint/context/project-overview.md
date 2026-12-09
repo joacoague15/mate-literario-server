@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash 9867119a589c7cb66403dbb660d436454db456a8874e6cadf08c846e4faaaa9d -->
+<!-- blueprint:source-hash 4def73273832537357b52eb7c02210acc8c1bc792c2c8d20805ea3b630bb2771 -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, meetings, attendance, XP, and book file downloads.
@@ -63,6 +63,7 @@ After the UI review:
 
 20. **One comment per book** - each member has at most one live comment per book; a second one is refused.
 21. **Public reviews** - the rating summary lists every member's score and comment for the book.
+22. **Review read books only** - a book can be rated or commented on only once the club is reading it or has read it; a book that is only proposed is refused, and existing ratings and comments stay.
 
 Not in the MVP: UI, reminders, more XP rules, native mobile.
 

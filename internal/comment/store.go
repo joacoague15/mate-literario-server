@@ -29,12 +29,20 @@ func NewStore(pool *pgxpool.Pool) *PgStore {
 	return &PgStore{q: commentdb.New(pool)}
 }
 
-// Create inserts a comment. Books are never deleted, so the existence check
-// and the insert need no transaction. A second live comment by the same
-// member on the same book is rejected by oneLivePerMember.
+// Create inserts a comment on a reviewable book. Books and proposals are
+// never deleted and a proposal's status only moves forward, so the check and
+// the insert need no transaction. A second live comment by the same member on
+// the same book is rejected by oneLivePerMember.
 func (s *PgStore) Create(ctx context.Context, bookID, userID int64, body string) (Comment, error) {
-	if err := s.requireBook(ctx, bookID); err != nil {
-		return Comment{}, err
+	book, err := s.q.GetBookReviewability(ctx, bookID)
+	if err != nil {
+		return Comment{}, fmt.Errorf("select book reviewability: %w", err)
+	}
+	if !book.BookExists {
+		return Comment{}, ErrBookNotFound
+	}
+	if !book.Reviewable {
+		return Comment{}, ErrBookNotRead
 	}
 	row, err := s.q.CreateComment(ctx, commentdb.CreateCommentParams{BookID: bookID, UserID: userID, Body: body})
 	if err != nil {

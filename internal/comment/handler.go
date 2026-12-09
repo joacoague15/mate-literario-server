@@ -163,6 +163,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		writeNotFound(w, ErrNotFound)
 	case errors.Is(err, ErrBookNotFound):
 		writeNotFound(w, ErrBookNotFound)
+	case errors.Is(err, ErrBookNotRead):
+		api.WriteError(w, http.StatusConflict, "book_not_read", ErrBookNotRead.Error())
 	case errors.Is(err, ErrAlreadyCommented):
 		api.WriteError(w, http.StatusConflict, "already_commented", ErrAlreadyCommented.Error())
 	default:

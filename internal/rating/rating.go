@@ -1,6 +1,7 @@
-// Package rating holds members' scores for books: any member can score any
-// book from 1 to 10, change that score, and read the book's summary: its
-// average and every active member's review (score and comment).
+// Package rating holds members' scores for books: any member can score a
+// book the club is reading or has read from 1 to 10, change that score, and
+// read any book's summary: its average and every active member's review
+// (score and comment).
 package rating
 
 import (
@@ -19,8 +20,14 @@ const (
 	maxScore = 10
 )
 
-// ErrBookNotFound is returned when no book has the requested id.
-var ErrBookNotFound = errors.New("book not found")
+var (
+	// ErrBookNotFound is returned when no book has the requested id.
+	ErrBookNotFound = errors.New("book not found")
+	// ErrBookNotRead is returned when rating a book that none of its
+	// proposals has taken to currently_reading or already_read. Its text is
+	// sent to clients.
+	ErrBookNotRead = errors.New("this book can be reviewed only once the club is reading it or has read it")
+)
 
 // ValidationError reports a request field that breaks an input rule.
 type ValidationError struct {
@@ -58,8 +65,9 @@ type Summary struct {
 
 // Store persists ratings.
 type Store interface {
-	// Rate sets userID's score for bookID, replacing any earlier one, or
-	// returns ErrBookNotFound.
+	// Rate sets userID's score for bookID, replacing any earlier one. It
+	// returns ErrBookNotFound for an unknown book and ErrBookNotRead when the
+	// club is not reading the book and has not read it.
 	Rate(ctx context.Context, bookID, userID int64, score int) error
 	// Reviews returns one entry per active member who rated or commented on
 	// bookID, ordered by user id, or ErrBookNotFound.

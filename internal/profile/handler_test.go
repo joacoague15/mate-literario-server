@@ -40,7 +40,7 @@ func get(mux *http.ServeMux, path string) *httptest.ResponseRecorder {
 }
 
 func TestProfileRoute(t *testing.T) {
-	const ana = `{"user_id":"7","display_name":"Ana","meetings_attended":3,"total_xp":34,"level":3}`
+	const ana = `{"user_id":"7","display_name":"Ana","meetings_attended":3,"books_rated":5,"total_xp":34,"level":3}`
 	tests := []struct {
 		name     string
 		callerID int64 // a non-admin member
@@ -49,7 +49,7 @@ func TestProfileRoute(t *testing.T) {
 	}{
 		{name: "another member's profile", callerID: 8, path: "/v1/users/7/profile", want: ana},
 		{name: "own profile", callerID: 7, path: "/v1/users/7/profile", want: ana},
-		{name: "member with nothing yet", callerID: 7, path: "/v1/users/8/profile", want: `{"user_id":"8","display_name":"Beto","meetings_attended":0,"total_xp":0,"level":1}`},
+		{name: "member with nothing yet", callerID: 7, path: "/v1/users/8/profile", want: `{"user_id":"8","display_name":"Beto","meetings_attended":0,"books_rated":0,"total_xp":0,"level":1}`},
 	}
 
 	for _, tt := range tests {

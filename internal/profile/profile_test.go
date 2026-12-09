@@ -27,7 +27,7 @@ func (f *fakeStore) Get(_ context.Context, userID int64) (Profile, error) {
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{profiles: map[int64]Profile{
-		7: {UserID: 7, DisplayName: "Ana", MeetingsAttended: 3, TotalXP: 34},
+		7: {UserID: 7, DisplayName: "Ana", MeetingsAttended: 3, BooksRated: 5, TotalXP: 34},
 		8: {UserID: 8, DisplayName: "Beto"},
 	}}
 }
@@ -61,8 +61,8 @@ func TestGetKeepsStoreFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
-	if p.UserID != 7 || p.DisplayName != "Ana" || p.MeetingsAttended != 3 {
-		t.Errorf("Get() = %+v, want user 7, Ana, 3 meetings", p)
+	if p.UserID != 7 || p.DisplayName != "Ana" || p.MeetingsAttended != 3 || p.BooksRated != 5 {
+		t.Errorf("Get() = %+v, want user 7, Ana, 3 meetings, 5 books rated", p)
 	}
 }
 

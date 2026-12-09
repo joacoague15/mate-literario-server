@@ -15,7 +15,10 @@ select u.id,
        x.total_xp::bigint as total_xp,
        (select count(*)
         from attendances a
-        where a.user_id = u.id)::bigint as meetings_attended
+        where a.user_id = u.id)::bigint as meetings_attended,
+       (select count(*)
+        from ratings r
+        where r.user_id = u.id)::bigint as books_rated
 from users u
 join user_xp x on x.user_id = u.id
 where u.id = $1
@@ -27,11 +30,13 @@ type GetProfileRow struct {
 	DisplayName      string
 	TotalXp          int64
 	MeetingsAttended int64
+	BooksRated       int64
 }
 
 // One active member's profile numbers, from one snapshot. user_xp has a row
-// for every active user (0 when they have no events). A removed member
-// returns no row.
+// for every active user (0 when they have no events). books_rated counts every
+// rating row: one per book, never deleted, served by ratings_user_id_idx. A
+// removed member returns no row.
 func (q *Queries) GetProfile(ctx context.Context, id int64) (GetProfileRow, error) {
 	row := q.db.QueryRow(ctx, getProfile, id)
 	var i GetProfileRow
@@ -40,6 +45,7 @@ func (q *Queries) GetProfile(ctx context.Context, id int64) (GetProfileRow, erro
 		&i.DisplayName,
 		&i.TotalXp,
 		&i.MeetingsAttended,
+		&i.BooksRated,
 	)
 	return i, err
 }

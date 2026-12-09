@@ -35,6 +35,7 @@ func (s *PgStore) Get(ctx context.Context, userID int64) (Profile, error) {
 		UserID:           row.ID,
 		DisplayName:      row.DisplayName,
 		MeetingsAttended: row.MeetingsAttended,
+		BooksRated:       row.BooksRated,
 		TotalXP:          row.TotalXp,
 	}, nil
 }

@@ -32,6 +32,7 @@ type profileResponse struct {
 	UserID           string `json:"user_id"`
 	DisplayName      string `json:"display_name"`
 	MeetingsAttended int64  `json:"meetings_attended"`
+	BooksRated       int64  `json:"books_rated"`
 	TotalXP          int64  `json:"total_xp"`
 	Level            int64  `json:"level"`
 }
@@ -61,6 +62,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		UserID:           strconv.FormatInt(p.UserID, 10),
 		DisplayName:      p.DisplayName,
 		MeetingsAttended: p.MeetingsAttended,
+		BooksRated:       p.BooksRated,
 		TotalXP:          p.TotalXP,
 		Level:            p.Level,
 	})

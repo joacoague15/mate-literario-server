@@ -273,6 +273,17 @@ rating write and every new comment. Neither partial proposals index covers
 `already_read`, so it scans `proposals`. The table holds a few rows per book
 for one club, so the cost is negligible; `proposals (book_id)` remains the
 first index to add if the club's history grows.
+Re-examined 2026-12-09 by /audit independent (scope: current, Feature 23,
+target e8c13dc): still open; P3 stands, list shortened. Migration
+`00005_ratings_user_id_index.sql` adds `ratings_user_id_idx` on
+`ratings (user_id)`, so `ratings.user_id` is now covered and is the first
+query by that column (`GetProfile`'s `books_rated` count,
+internal/profile/queries.sql:12-14; store.go:27). The other columns listed above are
+unchanged and still unindexed. The migration is a plain non-unique index, so
+existing rows cannot make it fail. It has not been applied to the local
+Compose database yet (read-only check: `goose_db_version` at 4, `ratings`
+has only `ratings_pkey`), so `EXPLAIN` there still shows a seq scan on
+`ratings` for the count until the API is rebuilt.
 
 ### F-13 [P3] open - Proposal store database calls run without a deadline
 
@@ -762,6 +773,10 @@ services), rather than store by store. Current requirement lost: None.
 **Resolution:** Still open. Re-examined 2026-11-27 by the independent review
 of 35fde1f: confirmed by reading `store.go` and `handler.go` (no
 `context.WithTimeout` on the path); P3 stands, matching the sibling stores.
+Re-examined 2026-12-09 by /audit independent (scope: current, Feature 23,
+target e8c13dc): still open; P3 stands. Feature 23 only adds the
+`BooksRated` mapping (store.go:38); `GetProfile` still runs on the bare
+request context. The added correlated count does not change the impact.
 
 ### F-31 [P3] open - Profile store has no automated evidence; the query was only run by hand
 
@@ -796,6 +811,21 @@ Go store through pgx, and the route over HTTP. The API container running
 locally predates this feature (an unauthenticated request to the route got
 the catch-all 404, not the middleware's 401), so no HTTP evidence exists for
 the target commit.
+Re-examined 2026-12-09 by /audit independent (scope: current, Feature 23,
+target e8c13dc): still open; P3 stands. Feature 23 adds `books_rated` to the
+query and the store mapping; unit tests cover it only through the fake store
+(`TestGetKeepsStoreFields`, `TestProfileRoute`). The spec's Testing section
+says the SQL count is not covered automatically and records no manual run.
+Independent read-only evidence (psql with
+`default_transaction_read_only=on` against the local Compose database): the
+new count subquery runs on the current schema and returns 1 for the one
+member who has a rating and 0 for the others; `EXPLAIN` of the full
+`GetProfile` text still shows index scans on `users_pkey`,
+`xp_events_user_idx` and `attendances_user_id_idx`, and a seq scan on
+`ratings` because migration 5 is not applied there yet. The generated
+`profiledb` SQL matches `queries.sql` byte for byte in the diff, and
+`BooksRated` is scanned as `int64`. Still not observed: the Go store through
+pgx, the route over HTTP, and migration 5 applied by goose.
 
 ### F-32 [P3] open - No test registers all handlers on one mux, so a route conflict shows only at startup
 
@@ -1482,7 +1512,10 @@ plan against the old rule.
 book, and new ones are allowed only once one of its proposals is
 `currently_reading` or `already_read`; existing ones stay, and comments stay
 editable and deletable. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-09 by /audit independent (scope: current,
+Feature 23, target e8c13dc): still open; P3 stands. Feature 23 edits the
+next decision line (schema.md:228-229, now "books rated") but leaves
+schema.md:227 unchanged, as its spec's Out of scope states.
 
 ### F-55 [P3] open - The reviewability query and the store's check order have never run against a database
 

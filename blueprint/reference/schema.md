@@ -226,7 +226,7 @@ Example: an admin confirms an attendance, then un-confirms it.
 - A removed member's email stays taken, so they cannot sign up again with it.
 - Comments and ratings attach to the book, and are allowed on any book.
 - No reading progress and no "books read" stat. The profile shows meetings
-  attended, XP and level.
+  attended, books rated, XP and level.
 - Farming XP by making many proposals is accepted.
 - Book files are private in Supabase Storage. The Go server issues a
   short-lived signed link per download.

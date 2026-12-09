@@ -344,7 +344,8 @@ paths:
       description: |
         Any member. Shows any active member's profile, including the caller's own.
         It shows the display name, how many meetings the member was confirmed
-        at, their total XP, and their level. The email is never returned.
+        at, how many books they rated, their total XP, and their level. The
+        email is never returned.
       security:
         - bearerAuth: []
       parameters:
@@ -1929,7 +1930,7 @@ components:
         What the club shows about a member. `level` is derived from
         `total_xp`: everyone starts at level 1 and gains a level every 15 XP
         (`level = 1 + floor(total_xp / 15)`), with no maximum.
-      required: [user_id, display_name, meetings_attended, total_xp, level]
+      required: [user_id, display_name, meetings_attended, books_rated, total_xp, level]
       properties:
         user_id: { type: string, examples: ["7"] }
         display_name:
@@ -1941,6 +1942,14 @@ components:
           minimum: 0
           description: Confirmed attendances. An un-confirmed attendance no longer counts.
           examples: [3]
+        books_rated:
+          type: integer
+          minimum: 0
+          description: |
+            How many books the member rated (one rating per book). Every rating
+            counts, including ones on books that can no longer be rated. Ratings
+            cannot be removed, so this never goes down.
+          examples: [5]
         total_xp:
           type: integer
           minimum: 0

@@ -1,5 +1,6 @@
 // Package profile shows a member's club profile: display name, meetings
-// attended, total XP, and the level derived from that XP. It is read-only.
+// attended, books rated, total XP, and the level derived from that XP. It is
+// read-only.
 package profile
 
 import (
@@ -19,6 +20,7 @@ type Profile struct {
 	UserID           int64
 	DisplayName      string
 	MeetingsAttended int64 // confirmed attendances
+	BooksRated       int64 // books the member rated; one rating per book
 	TotalXP          int64 // awards minus reversals
 	Level            int64 // derived from TotalXP by xp.Level; never stored
 }

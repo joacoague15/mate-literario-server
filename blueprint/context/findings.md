@@ -1497,7 +1497,7 @@ vacuous handler case, or note that the order is guaranteed by the store.
 Current requirement lost: None.
 **Resolution:**
 
-### F-54 [P3] open - schema.md still records that comments and ratings are allowed on any book
+### F-54 [P3] fixed - schema.md still records that comments and ratings are allowed on any book
 
 **File:** blueprint/reference/schema.md:227
 **Found:** 2026-12-09 by /audit (scope: current; lens: quality)
@@ -1516,6 +1516,11 @@ editable and deletable. Current requirement lost: None.
 Feature 23, target e8c13dc): still open; P3 stands. Feature 23 edits the
 next decision line (schema.md:228-229, now "books rated") but leaves
 schema.md:227 unchanged, as its spec's Out of scope states.
+Fixed 2026-12-09 by /implement (fix/stale-review-rule-in-schema-md): the
+bullet at schema.md:227 now states the Feature 22 rule (new comments and
+ratings only once a proposal of the book is `currently_reading` or
+`already_read`; existing ones stay, comments stay editable and deletable, an
+existing rating on such a book cannot be changed). Awaiting /audit re-review.
 
 ### F-55 [P3] open - The reviewability query and the store's check order have never run against a database
 

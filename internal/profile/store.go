@@ -32,10 +32,10 @@ func (s *PgStore) Get(ctx context.Context, userID int64) (Profile, error) {
 		return Profile{}, fmt.Errorf("select profile: %w", err)
 	}
 	return Profile{
-		UserID:           row.ID,
-		DisplayName:      row.DisplayName,
-		MeetingsAttended: row.MeetingsAttended,
-		BooksRated:       row.BooksRated,
-		TotalXP:          row.TotalXp,
+		UserID:        row.ID,
+		DisplayName:   row.DisplayName,
+		BooksAttended: row.BooksAttended,
+		BooksRated:    row.BooksRated,
+		TotalXP:       row.TotalXp,
 	}, nil
 }

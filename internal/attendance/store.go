@@ -24,9 +24,9 @@ func NewStore(pool *pgxpool.Pool) *PgStore {
 }
 
 // Confirm inserts the attendance and its XP award in one transaction. The
-// meeting row is locked first, so attendance changes on one meeting run one
+// proposal row is locked first, so attendance changes on one proposal run one
 // after another and the lookup after a conflict always finds the row.
-func (s *PgStore) Confirm(ctx context.Context, meetingID, userID, adminID int64) (Attendance, error) {
+func (s *PgStore) Confirm(ctx context.Context, proposalID, userID, adminID int64) (Attendance, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Attendance{}, fmt.Errorf("begin: %w", err)
@@ -35,7 +35,8 @@ func (s *PgStore) Confirm(ctx context.Context, meetingID, userID, adminID int64)
 	defer tx.Rollback(ctx)
 
 	qtx := s.q.WithTx(tx)
-	if err := lockMeeting(ctx, qtx, meetingID); err != nil {
+	status, err := lockProposal(ctx, qtx, proposalID)
+	if err != nil {
 		return Attendance{}, err
 	}
 	active, err := qtx.ActiveUserExists(ctx, userID)
@@ -45,9 +46,14 @@ func (s *PgStore) Confirm(ctx context.Context, meetingID, userID, adminID int64)
 	if !active {
 		return Attendance{}, ErrMemberNotFound
 	}
+	// State rules come after every existence check (see "Order of checks" in
+	// openapi.yaml).
+	if status == attendancedb.ProposalStatusReadingProposal {
+		return Attendance{}, ErrProposalNotPicked
+	}
 
 	row, err := qtx.CreateAttendanceIfAbsent(ctx, attendancedb.CreateAttendanceIfAbsentParams{
-		MeetingID:   meetingID,
+		ProposalID:  proposalID,
 		UserID:      userID,
 		ConfirmedBy: adminID,
 	})
@@ -70,7 +76,7 @@ func (s *PgStore) Confirm(ctx context.Context, meetingID, userID, adminID int64)
 		}
 	case errors.Is(err, pgx.ErrNoRows):
 		// Already confirmed: return it as it is and award nothing.
-		existing, err := qtx.GetAttendance(ctx, attendancedb.GetAttendanceParams{MeetingID: meetingID, UserID: userID})
+		existing, err := qtx.GetAttendance(ctx, attendancedb.GetAttendanceParams{ProposalID: proposalID, UserID: userID})
 		if err != nil {
 			return Attendance{}, fmt.Errorf("select existing attendance: %w", err)
 		}
@@ -86,9 +92,10 @@ func (s *PgStore) Confirm(ctx context.Context, meetingID, userID, adminID int64)
 }
 
 // Unconfirm deletes the attendance and writes the reversing XP event in one
-// transaction, under the same meeting lock as Confirm. The member is not
-// looked up, so a removed member's attendance can still be un-confirmed.
-func (s *PgStore) Unconfirm(ctx context.Context, meetingID, userID int64) error {
+// transaction, under the same proposal lock as Confirm. Neither the member nor
+// the proposal's status is checked: a removed member's attendance can still be
+// un-confirmed, and a proposal never picked has no attendance to delete.
+func (s *PgStore) Unconfirm(ctx context.Context, proposalID, userID int64) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -96,10 +103,10 @@ func (s *PgStore) Unconfirm(ctx context.Context, meetingID, userID int64) error 
 	defer tx.Rollback(ctx)
 
 	qtx := s.q.WithTx(tx)
-	if err := lockMeeting(ctx, qtx, meetingID); err != nil {
+	if _, err := lockProposal(ctx, qtx, proposalID); err != nil {
 		return err
 	}
-	id, err := qtx.DeleteAttendance(ctx, attendancedb.DeleteAttendanceParams{MeetingID: meetingID, UserID: userID})
+	id, err := qtx.DeleteAttendance(ctx, attendancedb.DeleteAttendanceParams{ProposalID: proposalID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Not confirmed: nothing to delete and nothing to reverse.
 		return nil
@@ -128,17 +135,17 @@ func (s *PgStore) Unconfirm(ctx context.Context, meetingID, userID int64) error 
 	return nil
 }
 
-// List returns a meeting's attendances. Meetings are never deleted, so the
+// List returns a proposal's attendances. Proposals are never deleted, so the
 // existence check and the list need no transaction.
-func (s *PgStore) List(ctx context.Context, meetingID int64) ([]Attendance, error) {
-	exists, err := s.q.MeetingExists(ctx, meetingID)
+func (s *PgStore) List(ctx context.Context, proposalID int64) ([]Attendance, error) {
+	exists, err := s.q.ProposalExists(ctx, proposalID)
 	if err != nil {
-		return nil, fmt.Errorf("select meeting: %w", err)
+		return nil, fmt.Errorf("select proposal: %w", err)
 	}
 	if !exists {
-		return nil, ErrMeetingNotFound
+		return nil, ErrProposalNotFound
 	}
-	rows, err := s.q.ListAttendancesByMeeting(ctx, meetingID)
+	rows, err := s.q.ListAttendancesByProposal(ctx, proposalID)
 	if err != nil {
 		return nil, fmt.Errorf("select attendances: %w", err)
 	}
@@ -149,17 +156,17 @@ func (s *PgStore) List(ctx context.Context, meetingID int64) ([]Attendance, erro
 	return attendances, nil
 }
 
-// lockMeeting locks the meeting row until commit, or returns
-// ErrMeetingNotFound.
-func lockMeeting(ctx context.Context, q *attendancedb.Queries, meetingID int64) error {
-	_, err := q.LockMeeting(ctx, meetingID)
+// lockProposal locks the proposal row until commit and returns its status, or
+// ErrProposalNotFound.
+func lockProposal(ctx context.Context, q *attendancedb.Queries, proposalID int64) (attendancedb.ProposalStatus, error) {
+	status, err := q.LockProposal(ctx, proposalID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrMeetingNotFound
+		return "", ErrProposalNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("lock meeting: %w", err)
+		return "", fmt.Errorf("lock proposal: %w", err)
 	}
-	return nil
+	return status, nil
 }
 
 // toAttendance maps a query row. The three attendance queries return the
@@ -167,7 +174,7 @@ func lockMeeting(ctx context.Context, q *attendancedb.Queries, meetingID int64) 
 func toAttendance(r attendancedb.CreateAttendanceIfAbsentRow) Attendance {
 	return Attendance{
 		ID:          r.ID,
-		MeetingID:   r.MeetingID,
+		ProposalID:  r.ProposalID,
 		UserID:      r.UserID,
 		UserName:    r.UserName,
 		ConfirmedBy: r.ConfirmedBy,

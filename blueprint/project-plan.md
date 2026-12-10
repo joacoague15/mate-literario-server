@@ -10,7 +10,7 @@
 ## 1. Problem - What problem are we solving?
 
 Problem: the club’s activity has no single home, such as what we read, what’s next, who came, and where the book file is
-Main purpose: one backend that records books, proposals, votes, meetings, and attendance, and serves the book files
+Main purpose: one backend that records books, proposals, votes, and attendance, and serves the book files
 Fun layer: XP and levels that reward showing up and proposing books
 Second purpose: a practice ground for SOLID, design patterns, SQL, and concurrency in Go
 Scope: API and database only, with no UI in this project
@@ -19,7 +19,7 @@ Design constraint: endpoints simple and readable enough that a UI can be built l
 ## 2. Users - Who is this for?
 
 Members: your friends in the club, who view the library, propose, vote, comment, rate, download, and see their profile
-Admins: members with extra powers, who pick the next book, upload files, create meetings, confirm attendance, and manage users
+Admins: members with extra powers, who pick the next book, upload files, confirm attendance, and manage users
 Future UI developer: you or whoever builds the frontend, the direct consumer of the API in this project
 Not for: other clubs or the general public
 
@@ -28,7 +28,7 @@ Not for: other clubs or the general public
 Members
 
 Accounts: sign up, log in, log out
-Profile: meetings attended, XP, and level
+Profile: books attended, books rated, XP, and level
 Library: list books by status (proposed, currently reading, already read)
 Book page: details, comments, and average rating
 Proposals: recommend a book for the club
@@ -43,8 +43,7 @@ Pick the next book: move a proposal to currently reading
 Finish a book: mark it as already read
 Add a book directly: for books nobody proposed
 Files: upload the book file
-Meetings: create and edit meetings for the current book
-Attendance: confirm or un-confirm who came
+Attendance: confirm or un-confirm which members took part in a book the club is reading or has read
 Users: remove members, grant or revoke admin
 
 System
@@ -63,11 +62,9 @@ In PostgreSQL
 Users: email, password hash, display name, admin flag, removal date
 Books: title and author, the club’s catalog
 Book files: format, size, and the storage path of each file
-Proposals: who recommended which book, a short pitch, and its status
+Proposals: who recommended which book, a short pitch, and its status; once picked, who picked it, when, and the reading's start and end dates
 Votes: which member voted for which proposal
-Club readings: the start and end dates of each book the club reads
-Meetings: date, time, and place, tied to a reading
-Attendances: who came to which meeting, and which admin confirmed it
+Attendances: which member took part in which picked proposal (one per member per proposal), and which admin confirmed it
 Comments: text a member wrote about a book
 Ratings: a member’s 1 to 10 score for a book
 XP events: every point given or reversed, and why

@@ -57,10 +57,10 @@ func (ns NullProposalStatus) Value() (driver.Value, error) {
 
 type Attendance struct {
 	ID          int64
-	MeetingID   int64
 	UserID      int64
 	ConfirmedBy int64
 	ConfirmedAt time.Time
+	ProposalID  int64
 }
 
 type Book struct {
@@ -100,15 +100,6 @@ type Comment struct {
 	CreatedAt time.Time
 	EditedAt  pgtype.Timestamptz
 	DeletedAt pgtype.Timestamptz
-}
-
-type Meeting struct {
-	ID            int64
-	ClubReadingID int64
-	ScheduledAt   time.Time
-	Location      pgtype.Text
-	CreatedBy     int64
-	CreatedAt     time.Time
 }
 
 type Proposal struct {

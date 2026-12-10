@@ -56,9 +56,9 @@ info:
     | 409 | `already_commented` | The member already has a comment on this book; edit it instead. |
     | 409 | `email_taken` | Sign up with an email that already has an account. |
     | 409 | `last_admin` | The change would leave the club without an admin. |
+    | 409 | `proposal_not_picked` | Confirming attendance of a proposal the club has not picked. |
     | 409 | `proposal_not_open` | The proposal picked for a reading was already read. |
     | 409 | `reading_in_progress` | The club is already reading another book. |
-    | 409 | `reading_finished` | The reading is finished; its meetings are frozen. |
     | 409 | `voting_closed` | The proposal is no longer open; its votes are frozen. |
     | 411 | `length_required` | An upload without `Content-Length`. |
     | 413 | `file_too_large` | An upload over 50 MB. |
@@ -81,7 +81,7 @@ info:
     `next_cursor` back as `cursor`, with the other parameters unchanged, to
     get the next page; it is `null` on the last page. The items are under a
     different name in each list (`users`, `entries`, `comments`). The other
-    lists (`listMeetings`, `listAttendances`, `listBookFiles`) return
+    lists (`listAttendances`, `listBookFiles`) return
     everything at once.
 
     ## Order of checks
@@ -150,10 +150,8 @@ tags:
     description: The book the club is reading now, and the ones it finished.
   - name: Library
     description: "Books listed by status: proposed, being read, already read."
-  - name: Meetings
-    description: The meetings of a reading.
   - name: Attendance
-    description: Who came to a meeting.
+    description: Which members took part in a book the club picked.
   - name: Comments
     description: Members' comments on a book.
   - name: Ratings
@@ -319,7 +317,7 @@ paths:
         granted or revoked by someone else shows on the next call.
 
         The email is returned only to its owner; this operation never returns
-        another member's account. For XP, level, and meetings attended, call
+        another member's account. For XP, level, and books attended, call
         `getProfile` with the returned `id`. `me` works only on this path: it
         is not accepted in place of an id anywhere else.
 
@@ -343,8 +341,8 @@ paths:
       summary: View a member's profile
       description: |
         Any member. Shows any active member's profile, including the caller's own.
-        It shows the display name, how many meetings the member was confirmed
-        at, how many books they rated, their total XP, and their level. The
+        It shows the display name, how many books the member was confirmed as
+        attending, how many books they rated, their total XP, and their level. The
         email is never returned.
       security:
         - bearerAuth: []
@@ -816,148 +814,48 @@ paths:
         "422": { $ref: "#/components/responses/ValidationFailed" }
         "500": { $ref: "#/components/responses/Internal" }
 
-  /v1/readings/{id}/meetings:
-    post:
-      tags: [Meetings]
-      operationId: createMeeting
-      summary: Create a meeting
-      description: |
-        Admins only. Adds a meeting to a reading that is in progress
-        (`currently_reading`). Every call creates a meeting, so sending the
-        same body twice creates two. A meeting cannot be deleted; fix a
-        mistake by editing it.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/ReadingID"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/MeetingRequest" }
-      responses:
-        "201":
-          description: The new meeting.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Meeting" }
-        "400": { $ref: "#/components/responses/InvalidJSON" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/ReadingNotFound" }
-        "409": { $ref: "#/components/responses/ReadingFinished" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
-        "500": { $ref: "#/components/responses/Internal" }
-    get:
-      tags: [Meetings]
-      operationId: listMeetings
-      summary: List a reading's meetings
-      description: |
-        Any member. All meetings of the reading, earliest `scheduled_at` first,
-        whether the reading is in progress or finished. Not paginated.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/ReadingID"
-      responses:
-        "200":
-          description: The reading's meetings; `meetings` is empty when it has none.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/MeetingList" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "404": { $ref: "#/components/responses/ReadingNotFound" }
-        "500": { $ref: "#/components/responses/Internal" }
-
-  /v1/meetings/{id}:
-    get:
-      tags: [Meetings]
-      operationId: getMeeting
-      summary: View a meeting
-      description: Any member. Returns the meeting whether its reading is in progress or finished.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/MeetingID"
-      responses:
-        "200":
-          description: The meeting.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Meeting" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "404": { $ref: "#/components/responses/MeetingNotFound" }
-        "500": { $ref: "#/components/responses/Internal" }
-    put:
-      tags: [Meetings]
-      operationId: updateMeeting
-      summary: Edit a meeting
-      description: |
-        Admins only. Replaces the meeting's time and location while its reading
-        is in progress (`currently_reading`). The body is the whole new state:
-        leaving `location` out clears it. Repeating the same edit is safe.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/MeetingID"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/MeetingRequest" }
-      responses:
-        "200":
-          description: The meeting after the edit.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Meeting" }
-        "400": { $ref: "#/components/responses/InvalidJSON" }
-        "401": { $ref: "#/components/responses/Unauthenticated" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/MeetingNotFound" }
-        "409": { $ref: "#/components/responses/ReadingFinished" }
-        "422": { $ref: "#/components/responses/ValidationFailed" }
-        "500": { $ref: "#/components/responses/Internal" }
-
-  /v1/meetings/{id}/attendances:
+  /v1/proposals/{id}/attendances:
     get:
       tags: [Attendance]
       operationId: listAttendances
-      summary: List who attended a meeting
+      summary: List who attended a book
       description: |
-        Any member. Every confirmed attendance of the meeting, ordered by
-        `user_id`. Not paginated.
+        Any member. Every confirmed attendance of the proposal, ordered by
+        `user_id`. Not paginated. A proposal still in `reading_proposal` has
+        none, so its list is empty.
       security:
         - bearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/MeetingID"
+        - $ref: "#/components/parameters/ProposalID"
       responses:
         "200":
-          description: The meeting's attendances; `attendances` is empty when nobody is confirmed.
+          description: The proposal's attendances; `attendances` is empty when nobody is confirmed.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AttendanceList" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
-        "404": { $ref: "#/components/responses/MeetingNotFound" }
+        "404": { $ref: "#/components/responses/ProposalNotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
-  /v1/meetings/{id}/attendances/{user_id}:
+  /v1/proposals/{id}/attendances/{user_id}:
     put:
       tags: [Attendance]
       operationId: confirmAttendance
       summary: Confirm a member attended
       description: |
-        Admins only; no request body. Records that the member came to the
-        meeting and awards them 10 XP. Confirming a member who is already
-        confirmed changes nothing and returns the existing attendance (no
-        second award, and `confirmed_by` keeps the first admin), so retrying is
-        safe. An admin may confirm themselves. The meeting's time and its
-        reading's status are not checked. A member who has since been removed
-        is answered with `404`, even when they were confirmed before.
+        Admins only; no request body. Records that the member took part in the
+        book the proposal is about and awards them 10 XP. The proposal must be
+        picked: `currently_reading` or `already_read`; a proposal still in
+        `reading_proposal` is answered with `409`. Each member has at most one
+        attendance per proposal. Confirming a member who is already confirmed
+        changes nothing and returns the existing attendance (no second award,
+        and `confirmed_by` keeps the first admin), so retrying is safe. An
+        admin may confirm themselves. A member who has since been removed is
+        answered with `404`, even when they were confirmed before.
       security:
         - bearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/MeetingID"
+        - $ref: "#/components/parameters/ProposalID"
         - $ref: "#/components/parameters/MemberIDPath"
       responses:
         "200":
@@ -969,13 +867,14 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404":
           description: |
-            Error code `not_found`. Message `meeting not found`: no meeting has
-            this id. Message `member not found`: `user_id` is not a positive
-            integer, or no active member has this user id (a removed member
-            counts as missing).
+            Error code `not_found`. Message `proposal not found`: no proposal
+            has this id. Message `member not found`: `user_id` is not a
+            positive integer, or no active member has this user id (a removed
+            member counts as missing).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/ProposalNotPicked" }
         "500": { $ref: "#/components/responses/Internal" }
     delete:
       tags: [Attendance]
@@ -990,18 +889,18 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/MeetingID"
+        - $ref: "#/components/parameters/ProposalID"
         - $ref: "#/components/parameters/MemberIDPath"
       responses:
         "204":
-          description: The member is not confirmed for this meeting (now, or already).
+          description: The member is not confirmed for this proposal (now, or already).
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404":
           description: |
-            Error code `not_found`. Message `meeting not found`: no meeting has
-            this id. Message `member not found`: `user_id` is not a positive
-            integer.
+            Error code `not_found`. Message `proposal not found`: no proposal
+            has this id. Message `member not found`: `user_id` is not a
+            positive integer.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1371,12 +1270,6 @@ components:
       required: true
       description: The reading's id. Anything but a positive integer is answered with `404`.
       schema: { type: string, examples: ["2"] }
-    MeetingID:
-      name: id
-      in: path
-      required: true
-      description: The meeting's id. Anything but a positive integer is answered with `404`.
-      schema: { type: string, examples: ["4"] }
     MemberIDPath:
       name: user_id
       in: path
@@ -1468,11 +1361,6 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    MeetingNotFound:
-      description: "No meeting has this id. Error code: `not_found`, message `meeting not found`."
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
     CommentNotFound:
       description: |
         No comment has this id, or it was deleted (your own deleted comment
@@ -1504,8 +1392,8 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    ReadingFinished:
-      description: "The reading is `already_read`; its meetings can no longer be created or edited. Error code: `reading_finished`."
+    ProposalNotPicked:
+      description: "The proposal is still `reading_proposal`; attendance can be confirmed only once the club is reading the book or has read it. Error code: `proposal_not_picked`."
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1832,71 +1720,16 @@ components:
           description: Pass as `cursor` for the next page; `null` on the last page.
           examples: ["5"]
 
-    MeetingRequest:
-      type: object
-      additionalProperties: false
-      required: [scheduled_at]
-      properties:
-        scheduled_at:
-          type: string
-          format: date-time
-          description: |
-            When the meeting takes place: RFC 3339 with an offset or `Z`. The
-            instant is stored, to the second; the offset is not. Past times are
-            accepted. Missing, `null`, or not in that format is `422`.
-          examples: ["2026-12-10T19:00:00-03:00"]
-        location:
-          type: [string, "null"]
-          description: |
-            Where the meeting takes place. Surrounding spaces are trimmed; at
-            most 200 characters, no NUL. Missing, `null`, empty, or
-            whitespace-only means no location. Admin-entered plain text: a UI
-            must render it as text, never as HTML.
-          examples: [Café Tortoni]
-
-    Meeting:
-      type: object
-      required: [id, reading_id, scheduled_at, location, created_by, created_at]
-      properties:
-        id: { type: string, examples: ["4"] }
-        reading_id:
-          type: string
-          description: Id of the reading the meeting belongs to.
-          examples: ["2"]
-        scheduled_at:
-          type: string
-          format: date-time
-          description: When the meeting takes place, in UTC.
-          examples: ["2026-12-10T22:00:00Z"]
-        location:
-          type: [string, "null"]
-          description: Where the meeting takes place, or `null` when not set. Admin-entered plain text; render as text, never as HTML.
-          examples: [Café Tortoni]
-        created_by:
-          type: string
-          description: Id of the admin who created the meeting (who may since have been removed). An edit does not change it.
-          examples: ["1"]
-        created_at: { type: string, format: date-time, examples: ["2026-11-27T18:00:00Z"] }
-
-    MeetingList:
-      type: object
-      required: [meetings]
-      properties:
-        meetings:
-          type: array
-          description: Always an array; ordered by `scheduled_at`, then id.
-          items: { $ref: "#/components/schemas/Meeting" }
-
     Attendance:
       type: object
-      description: An admin's confirmation that a member came to a meeting.
-      required: [id, meeting_id, user_id, user_display_name, confirmed_by, confirmed_at]
+      description: An admin's confirmation that a member took part in a picked proposal's book.
+      required: [id, proposal_id, user_id, user_display_name, confirmed_by, confirmed_at]
       properties:
         id:
           type: string
           description: Changes when an attendance is un-confirmed and confirmed again.
           examples: ["42"]
-        meeting_id: { type: string, examples: ["4"] }
+        proposal_id: { type: string, examples: ["5"] }
         user_id:
           type: string
           description: Id of the member who attended (who may since have been removed).
@@ -1930,17 +1763,17 @@ components:
         What the club shows about a member. `level` is derived from
         `total_xp`: everyone starts at level 1 and gains a level every 15 XP
         (`level = 1 + floor(total_xp / 15)`), with no maximum.
-      required: [user_id, display_name, meetings_attended, books_rated, total_xp, level]
+      required: [user_id, display_name, books_attended, books_rated, total_xp, level]
       properties:
         user_id: { type: string, examples: ["7"] }
         display_name:
           type: string
           description: Member-entered plain text; render as text, never as HTML.
           examples: [Ana]
-        meetings_attended:
+        books_attended:
           type: integer
           minimum: 0
-          description: Confirmed attendances. An un-confirmed attendance no longer counts.
+          description: Confirmed attendances, at most one per picked proposal. An un-confirmed attendance no longer counts.
           examples: [3]
         books_rated:
           type: integer

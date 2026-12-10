@@ -18,7 +18,6 @@ import (
 	"github.com/joacoague15/mate-literario-server/internal/config"
 	"github.com/joacoague15/mate-literario-server/internal/database"
 	"github.com/joacoague15/mate-literario-server/internal/library"
-	"github.com/joacoague15/mate-literario-server/internal/meeting"
 	"github.com/joacoague15/mate-literario-server/internal/profile"
 	"github.com/joacoague15/mate-literario-server/internal/proposal"
 	"github.com/joacoague15/mate-literario-server/internal/rating"
@@ -65,7 +64,6 @@ func run(logger *slog.Logger) error {
 	proposals := proposal.NewHandler(proposal.NewService(proposal.NewStore(pool)), logger, accounts.RequireAuth)
 	readings := reading.NewHandler(reading.NewService(reading.NewStore(pool)), logger, accounts.RequireAuth)
 	libraries := library.NewHandler(library.NewService(library.NewStore(pool)), logger, accounts.RequireAuth)
-	meetings := meeting.NewHandler(meeting.NewService(meeting.NewStore(pool)), logger, accounts.RequireAuth)
 	attendances := attendance.NewHandler(attendance.NewService(attendance.NewStore(pool)), logger, accounts.RequireAuth)
 	profiles := profile.NewHandler(profile.NewService(profile.NewStore(pool)), logger, accounts.RequireAuth)
 	comments := comment.NewHandler(comment.NewService(comment.NewStore(pool)), logger, accounts.RequireAuth)
@@ -79,7 +77,6 @@ func run(logger *slog.Logger) error {
 		proposals.Register(mux)
 		readings.Register(mux)
 		libraries.Register(mux)
-		meetings.Register(mux)
 		attendances.Register(mux)
 		profiles.Register(mux)
 		comments.Register(mux)

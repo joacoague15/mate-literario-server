@@ -23,41 +23,41 @@ func (q *Queries) ActiveUserExists(ctx context.Context, id int64) (bool, error) 
 
 const createAttendanceIfAbsent = `-- name: CreateAttendanceIfAbsent :one
 with a as (
-    insert into attendances (meeting_id, user_id, confirmed_by)
+    insert into attendances (proposal_id, user_id, confirmed_by)
     values ($1, $2, $3)
-    on conflict (meeting_id, user_id) do nothing
-    returning id, meeting_id, user_id, confirmed_by, confirmed_at
+    on conflict (proposal_id, user_id) do nothing
+    returning id, proposal_id, user_id, confirmed_by, confirmed_at
 )
-select a.id, a.meeting_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
+select a.id, a.proposal_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
 from a
 join users u on u.id = a.user_id
 `
 
 type CreateAttendanceIfAbsentParams struct {
-	MeetingID   int64
+	ProposalID  int64
 	UserID      int64
 	ConfirmedBy int64
 }
 
 type CreateAttendanceIfAbsentRow struct {
 	ID          int64
-	MeetingID   int64
+	ProposalID  int64
 	UserID      int64
 	UserName    string
 	ConfirmedBy int64
 	ConfirmedAt time.Time
 }
 
-// Returns no row when the member is already confirmed for this meeting.
+// Returns no row when the member is already confirmed for this proposal.
 // The attendee's name comes back with the attendance. The name joins in this
 // file have no deleted_at filter: a removed member's attendances keep their
 // name.
 func (q *Queries) CreateAttendanceIfAbsent(ctx context.Context, arg CreateAttendanceIfAbsentParams) (CreateAttendanceIfAbsentRow, error) {
-	row := q.db.QueryRow(ctx, createAttendanceIfAbsent, arg.MeetingID, arg.UserID, arg.ConfirmedBy)
+	row := q.db.QueryRow(ctx, createAttendanceIfAbsent, arg.ProposalID, arg.UserID, arg.ConfirmedBy)
 	var i CreateAttendanceIfAbsentRow
 	err := row.Scan(
 		&i.ID,
-		&i.MeetingID,
+		&i.ProposalID,
 		&i.UserID,
 		&i.UserName,
 		&i.ConfirmedBy,
@@ -68,40 +68,40 @@ func (q *Queries) CreateAttendanceIfAbsent(ctx context.Context, arg CreateAttend
 
 const deleteAttendance = `-- name: DeleteAttendance :one
 delete from attendances
-where meeting_id = $1
+where proposal_id = $1
   and user_id = $2
 returning id
 `
 
 type DeleteAttendanceParams struct {
-	MeetingID int64
-	UserID    int64
+	ProposalID int64
+	UserID     int64
 }
 
 // Returns no row when the member was not confirmed.
 func (q *Queries) DeleteAttendance(ctx context.Context, arg DeleteAttendanceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, deleteAttendance, arg.MeetingID, arg.UserID)
+	row := q.db.QueryRow(ctx, deleteAttendance, arg.ProposalID, arg.UserID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
 }
 
 const getAttendance = `-- name: GetAttendance :one
-select a.id, a.meeting_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
+select a.id, a.proposal_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
 from attendances a
 join users u on u.id = a.user_id
-where a.meeting_id = $1
+where a.proposal_id = $1
   and a.user_id = $2
 `
 
 type GetAttendanceParams struct {
-	MeetingID int64
-	UserID    int64
+	ProposalID int64
+	UserID     int64
 }
 
 type GetAttendanceRow struct {
 	ID          int64
-	MeetingID   int64
+	ProposalID  int64
 	UserID      int64
 	UserName    string
 	ConfirmedBy int64
@@ -109,11 +109,11 @@ type GetAttendanceRow struct {
 }
 
 func (q *Queries) GetAttendance(ctx context.Context, arg GetAttendanceParams) (GetAttendanceRow, error) {
-	row := q.db.QueryRow(ctx, getAttendance, arg.MeetingID, arg.UserID)
+	row := q.db.QueryRow(ctx, getAttendance, arg.ProposalID, arg.UserID)
 	var i GetAttendanceRow
 	err := row.Scan(
 		&i.ID,
-		&i.MeetingID,
+		&i.ProposalID,
 		&i.UserID,
 		&i.UserName,
 		&i.ConfirmedBy,
@@ -122,35 +122,35 @@ func (q *Queries) GetAttendance(ctx context.Context, arg GetAttendanceParams) (G
 	return i, err
 }
 
-const listAttendancesByMeeting = `-- name: ListAttendancesByMeeting :many
-select a.id, a.meeting_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
+const listAttendancesByProposal = `-- name: ListAttendancesByProposal :many
+select a.id, a.proposal_id, a.user_id, u.display_name as user_name, a.confirmed_by, a.confirmed_at
 from attendances a
 join users u on u.id = a.user_id
-where a.meeting_id = $1
+where a.proposal_id = $1
 order by a.user_id
 `
 
-type ListAttendancesByMeetingRow struct {
+type ListAttendancesByProposalRow struct {
 	ID          int64
-	MeetingID   int64
+	ProposalID  int64
 	UserID      int64
 	UserName    string
 	ConfirmedBy int64
 	ConfirmedAt time.Time
 }
 
-func (q *Queries) ListAttendancesByMeeting(ctx context.Context, meetingID int64) ([]ListAttendancesByMeetingRow, error) {
-	rows, err := q.db.Query(ctx, listAttendancesByMeeting, meetingID)
+func (q *Queries) ListAttendancesByProposal(ctx context.Context, proposalID int64) ([]ListAttendancesByProposalRow, error) {
+	rows, err := q.db.Query(ctx, listAttendancesByProposal, proposalID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListAttendancesByMeetingRow
+	var items []ListAttendancesByProposalRow
 	for rows.Next() {
-		var i ListAttendancesByMeetingRow
+		var i ListAttendancesByProposalRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.MeetingID,
+			&i.ProposalID,
 			&i.UserID,
 			&i.UserName,
 			&i.ConfirmedBy,
@@ -166,27 +166,29 @@ func (q *Queries) ListAttendancesByMeeting(ctx context.Context, meetingID int64)
 	return items, nil
 }
 
-const lockMeeting = `-- name: LockMeeting :one
-select id
-from meetings
+const lockProposal = `-- name: LockProposal :one
+select status
+from proposals
 where id = $1
 for update
 `
 
-// FOR UPDATE makes attendance changes on one meeting run one after another.
-// No row means no such meeting.
-func (q *Queries) LockMeeting(ctx context.Context, id int64) (int64, error) {
-	row := q.db.QueryRow(ctx, lockMeeting, id)
-	err := row.Scan(&id)
-	return id, err
+// FOR UPDATE makes attendance changes on one proposal run one after another,
+// and returns the status for the picked-proposal rule. Status only moves
+// forward, so a picked proposal stays picked. No row means no such proposal.
+func (q *Queries) LockProposal(ctx context.Context, id int64) (ProposalStatus, error) {
+	row := q.db.QueryRow(ctx, lockProposal, id)
+	var status ProposalStatus
+	err := row.Scan(&status)
+	return status, err
 }
 
-const meetingExists = `-- name: MeetingExists :one
-select exists (select 1 from meetings where id = $1)
+const proposalExists = `-- name: ProposalExists :one
+select exists (select 1 from proposals where id = $1)
 `
 
-func (q *Queries) MeetingExists(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, meetingExists, id)
+func (q *Queries) ProposalExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, proposalExists, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

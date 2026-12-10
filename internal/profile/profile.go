@@ -1,4 +1,4 @@
-// Package profile shows a member's club profile: display name, meetings
+// Package profile shows a member's club profile: display name, books
 // attended, books rated, total XP, and the level derived from that XP. It is
 // read-only.
 package profile
@@ -17,12 +17,12 @@ var ErrNotFound = errors.New("member not found")
 
 // Profile is what the club shows about a member. It never carries the email.
 type Profile struct {
-	UserID           int64
-	DisplayName      string
-	MeetingsAttended int64 // confirmed attendances
-	BooksRated       int64 // books the member rated; one rating per book
-	TotalXP          int64 // awards minus reversals
-	Level            int64 // derived from TotalXP by xp.Level; never stored
+	UserID        int64
+	DisplayName   string
+	BooksAttended int64 // confirmed attendances, one per picked proposal
+	BooksRated    int64 // books the member rated; one rating per book
+	TotalXP       int64 // awards minus reversals
+	Level         int64 // derived from TotalXP by xp.Level; never stored
 }
 
 // Store reads profiles.

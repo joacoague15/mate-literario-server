@@ -68,17 +68,6 @@ sql:
             go_type: time.Time
   - engine: postgresql
     schema: internal/database/migrations
-    queries: internal/meeting/queries.sql
-    gen:
-      go:
-        package: meetingdb
-        out: internal/meeting/meetingdb
-        sql_package: pgx/v5
-        overrides:
-          - db_type: timestamptz
-            go_type: time.Time
-  - engine: postgresql
-    schema: internal/database/migrations
     queries: internal/attendance/queries.sql
     gen:
       go:

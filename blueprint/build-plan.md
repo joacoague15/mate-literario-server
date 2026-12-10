@@ -23,3 +23,5 @@
 - [x] 21. **Public reviews** - the rating summary lists every member's score and comment for the book
 - [x] 22. **Review read books only** - a book can be rated or commented on only once the club is reading it or has read it; a book that is only proposed is refused, and existing ratings and comments stay
 - [x] 23. **Ratings on the profile** - a member's profile shows how many books they rated, with an index for counting ratings by member
+- [x] 24. **Attendance per book** - attendance attaches to a picked proposal (currently reading or already read), one per member per proposal; only admins can confirm or un-confirm an attendance, while any member can see who attended; the meetings table, its code, and its endpoints are removed; the profile counts books attended
+- [ ] 25. **Fold readings into proposals** - a picked proposal holds who picked it, when, and its start and end dates; the club_readings table is removed and the reading endpoints address the proposal

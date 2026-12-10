@@ -1,15 +1,15 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash a50fab89c4824ae7e0f2f1b4b41444ae2bfbcaa16b9e1eee9cd13746a756ba95 -->
+<!-- blueprint:source-hash 0ae25343fe33e267e5bdb237c14e3e3b93bdd1c18f5aa2c25d6e2a1c22af4754 -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
-> proposals, votes, meetings, attendance, XP, and book file downloads.
+> proposals, votes, attendance, XP, and book file downloads.
 
 ## Problem
 
 Today the club's activity has no single home: what was read, what's next, who
 came, and where the book file lives. This backend records books, proposals,
-votes, meetings, and attendance, and serves the book files. XP and levels reward
+votes, and attendance, and serves the book files. XP and levels reward
 showing up and proposing books.
 
 Secondary goal: a practice ground for SOLID, design patterns, SQL, and
@@ -22,7 +22,7 @@ they work.
 | User | Needs |
 |---|---|
 | Member | View the library, propose, vote, comment, rate, download files, see their profile |
-| Admin | A member with `is_admin`. Also picks the next book, finishes a book, adds books directly, uploads files, manages meetings and attendance, removes members, grants or revokes admin |
+| Admin | A member with `is_admin`. Also picks the next book, finishes a book, adds books directly, uploads files, confirms or un-confirms attendance, removes members, grants or revokes admin |
 | Future UI developer | The direct consumer of the API; needs consistent endpoints and an OpenAPI reference |
 
 - Access tiers: anonymous (sign up, log in only), member, admin.
@@ -32,7 +32,7 @@ they work.
 ## Features
 
 Build order from `blueprint/build-plan.md`. Headline loop: **propose -> vote ->
-admin picks -> meetings -> attendance -> XP**.
+admin picks -> attendance -> XP**.
 
 1. **Accounts** - split into:
    - **1a. Foundation** - HTTP server, config, Postgres pool, goose migrations from `schema.sql`, `/healthz`, Docker Compose.
@@ -42,11 +42,11 @@ admin picks -> meetings -> attendance -> XP**.
 4. **Proposals** - recommend a book with a pitch; one live proposal per book.
 5. **XP ledger** - automatic points for a proposal, with no double awards.
 6. **Voting** - vote or unvote on proposals in `reading_proposal`, with vote counts.
-7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly.
+7. **Club readings** - admins pick a proposal to read now, mark it as read, or add a book directly. *(The `club_readings` table is folded into proposals by 25.)*
 8. **Library** - list books by status: proposed, currently reading, already read.
-9. **Meetings** - admins create and edit meetings for the current book.
-10. **Attendance** - admins confirm or un-confirm attendance; XP awarded and reversed.
-11. **Profile** - a member's meetings attended, total XP, and level.
+9. **Meetings** - admins create and edit meetings for the current book. *(Removed by 24.)*
+10. **Attendance** - admins confirm or un-confirm attendance; XP awarded and reversed. *(Re-attached to proposals by 24.)*
+11. **Profile** - a member's meetings attended, total XP, and level. *(Counts books attended after 24.)*
 12. **Comments** - add, edit, and delete your own comments on a book.
 13. **Ratings** - score a book from 1 to 10; the book shows its average.
 14. **Book files** - admins upload a file (epub, pdf, mobi); members download through a short-lived signed link.
@@ -56,7 +56,7 @@ Before the UI (features 1-15 are built):
 
 16. **CORS** - the UI's address may call the API from a browser; no other address may.
 17. **Current member** - an endpoint that returns the logged-in member.
-18. **Member names** - responses show the display name of who proposed each book and who attended each meeting.
+18. **Member names** - responses show the display name of who proposed each book and who attended each meeting. *(Attendees per book after 24.)*
 19. **Book covers** - a cover image for each book, shown with the book.
 
 After the UI review:
@@ -66,6 +66,11 @@ After the UI review:
 22. **Review read books only** - a book can be rated or commented on only once the club is reading it or has read it; a book that is only proposed is refused, and existing ratings and comments stay.
 23. **Ratings on the profile** - a member's profile shows how many books they rated, with an index for counting ratings by member.
 
+Data model simplification (next):
+
+24. **Attendance per book** - attendance attaches to a picked proposal (`currently_reading` or `already_read`), one per member per proposal. Only admins confirm or un-confirm; any member can see who attended. The `meetings` table, `internal/meeting`, and its endpoints are removed. The profile counts books attended.
+25. **Fold readings into proposals** - a picked proposal holds who picked it, when, and its start and end dates. The `club_readings` table is removed, and the reading endpoints address the proposal.
+
 Not in the MVP: UI, reminders, more XP rules, native mobile.
 
 ## Data model
@@ -73,6 +78,12 @@ Not in the MVP: UI, reminders, more XP rules, native mobile.
 Source of truth: `blueprint/reference/schema.sql` (draft v3, PostgreSQL 14+),
 explained in `blueprint/reference/schema.md`. The plan makes `schema.sql` the
 first goose migration. If this summary and the SQL disagree, the SQL wins.
+
+This section describes the **target model of the plans**. Until features 24 and
+25 ship, the live schema still has `club_readings` and `meetings`, and
+attendances point at meetings. Each of those features updates `schema.sql`,
+`schema.md`, and the migrations to match. No production data exists yet, so
+their migrations need not preserve existing rows.
 
 Conventions: `bigint` identity PKs; `timestamptz` set by the DB on insert;
 `updated_at` and `edited_at` set by the app; foreign keys never cascade (rows
@@ -98,29 +109,24 @@ are kept or soft-deleted).
 ### proposals
 
 - `id`, `book_id` -> books, `proposed_by` -> users, `pitch` (text, nullable), `created_at`
-- `status` enum `proposal_status`: `reading_proposal` -> `currently_reading` -> `already_read`
+- `status` enum `proposal_status`: `reading_proposal` -> `currently_reading` -> `already_read`; status only moves forward
+- Once picked (feature 25): `picked_by` -> users, `picked_at` (timestamptz), `starts_on`, `ends_on` (dates, nullable, `ends_on >= starts_on`). Picked fields are set exactly when status is past `reading_proposal`
 - At most one `reading_proposal` per book; at most one `currently_reading` overall (assumes one book at a time)
-- Never deleted, never withdrawn. A read book can be proposed again.
+- Never deleted, never withdrawn. A read book can be proposed again as a new proposal, so one proposal is one reading.
 
 ### votes
 
 - PK `(proposal_id, user_id)`, `created_at`. Toggling is insert or delete.
 
-### club_readings
+### attendances (join table: users <-> picked proposals)
 
-- `id`, `proposal_id` (unique, not null), `book_id` (composite FK `(proposal_id, book_id)` -> proposals)
-- `starts_on`, `ends_on` (dates, `ends_on >= starts_on`), `created_by` -> users, `created_at`
-- No status column; status comes from its proposal.
+- `id`, `proposal_id` -> proposals, `user_id` -> users, `confirmed_by` -> users, `confirmed_at`
+- Unique `(proposal_id, user_id)`: one attendance per member per proposal; a proposal has many attendances
+- Only for proposals in `currently_reading` or `already_read` (Go rule)
+- Confirm and un-confirm are admin-only; listing a proposal's attendees is open to any member
+- Un-confirming deletes the row, so re-confirming creates a new id and a new award.
 
-### meetings
-
-- `id`, `club_reading_id` -> club_readings, `scheduled_at` (timestamptz), `location` (text, nullable)
-- `created_by` -> users, `created_at`
-
-### attendances
-
-- `id`, `meeting_id` -> meetings, `user_id` -> users, `confirmed_by` -> users, `confirmed_at`
-- Unique `(meeting_id, user_id)`. Un-confirming deletes the row, so re-confirming creates a new id and a new award.
+Removed by features 24 and 25: `meetings` (no meeting dates or places are kept) and `club_readings` (its fields move to proposals).
 
 ### comments
 
@@ -154,8 +160,9 @@ are kept or soft-deleted).
 ### Rules the Go code enforces (in one transaction each)
 
 - **Last admin:** `select ... where is_admin and deleted_at is null order by id for update`, refuse if the target is the only one, then update.
-- **Pick a book:** set the proposal to `currently_reading` and insert its `club_readings` row together.
-- **Add a book directly:** create the proposal and the reading together.
+- **Pick a book:** set the proposal to `currently_reading` and set its picked fields in the same update.
+- **Add a book directly:** create the proposal already picked.
+- **Attendance:** confirm only on a picked proposal; a status read is enough because status never moves back.
 - **Voting:** only on `reading_proposal` proposals.
 - **Duplicate proposal:** a unique violation on the live-proposal index is recorded as a vote instead.
 - **Remove member:** set `deleted_at`; their comments, votes, and XP history stay.
@@ -219,4 +226,5 @@ No UI in this repo. JSON over HTTP.
 - **First-admin bootstrap** has no build-plan feature (likely Feature 2).
 - **Library edge case:** a re-proposed, already-read book has two proposals, so it appears under two statuses.
 - **CORS origin** for the future UI is unknown (needed by Feature 16).
+- **Books attended vs "books read" (Feature 24):** the plan's "Not stored" list excludes "books read per member", and `schema.md` says there is no "books read" stat. The profile's "books attended" is a count of confirmed attendances, not reading progress. Confirm the wording is intended.
 - **Book covers (Feature 19):** who sets a cover (member or admin), whether it is an upload or an external URL, and how it is served are not decided; the plan has no cover data yet.

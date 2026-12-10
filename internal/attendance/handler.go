@@ -26,14 +26,14 @@ func NewHandler(svc *Service, logger *slog.Logger, requireAuth func(http.Handler
 
 // Register adds the attendance routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.Handle("PUT /v1/meetings/{id}/attendances/{user_id}", h.requireAuth(http.HandlerFunc(h.confirm)))
-	mux.Handle("DELETE /v1/meetings/{id}/attendances/{user_id}", h.requireAuth(http.HandlerFunc(h.unconfirm)))
-	mux.Handle("GET /v1/meetings/{id}/attendances", h.requireAuth(http.HandlerFunc(h.list)))
+	mux.Handle("PUT /v1/proposals/{id}/attendances/{user_id}", h.requireAuth(http.HandlerFunc(h.confirm)))
+	mux.Handle("DELETE /v1/proposals/{id}/attendances/{user_id}", h.requireAuth(http.HandlerFunc(h.unconfirm)))
+	mux.Handle("GET /v1/proposals/{id}/attendances", h.requireAuth(http.HandlerFunc(h.list)))
 }
 
 type attendanceResponse struct {
 	ID          string `json:"id"`
-	MeetingID   string `json:"meeting_id"`
+	ProposalID  string `json:"proposal_id"`
 	UserID      string `json:"user_id"`
 	UserName    string `json:"user_display_name"`
 	ConfirmedBy string `json:"confirmed_by"`
@@ -46,11 +46,11 @@ type attendanceListResponse struct {
 
 // confirm and unconfirm read no body, like PUT/DELETE /v1/proposals/{id}/vote.
 func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
-	caller, meetingID, userID, ok := h.writeTarget(w, r)
+	caller, proposalID, userID, ok := h.writeTarget(w, r)
 	if !ok {
 		return
 	}
-	a, err := h.svc.Confirm(r.Context(), caller, meetingID, userID)
+	a, err := h.svc.Confirm(r.Context(), caller, proposalID, userID)
 	if err != nil {
 		h.writeServiceError(w, err)
 		return
@@ -59,11 +59,11 @@ func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) unconfirm(w http.ResponseWriter, r *http.Request) {
-	caller, meetingID, userID, ok := h.writeTarget(w, r)
+	caller, proposalID, userID, ok := h.writeTarget(w, r)
 	if !ok {
 		return
 	}
-	if err := h.svc.Unconfirm(r.Context(), caller, meetingID, userID); err != nil {
+	if err := h.svc.Unconfirm(r.Context(), caller, proposalID, userID); err != nil {
 		h.writeServiceError(w, err)
 		return
 	}
@@ -72,21 +72,21 @@ func (h *Handler) unconfirm(w http.ResponseWriter, r *http.Request) {
 
 // writeTarget reads the caller and both path ids of a write route. When it
 // reports false it has already written the response.
-func (h *Handler) writeTarget(w http.ResponseWriter, r *http.Request) (caller account.Identity, meetingID, userID int64, ok bool) {
+func (h *Handler) writeTarget(w http.ResponseWriter, r *http.Request) (caller account.Identity, proposalID, userID int64, ok bool) {
 	caller, ok = account.IdentityFrom(r.Context())
 	if !ok {
 		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
 		return caller, 0, 0, false
 	}
-	if meetingID, ok = pathID(r, "id"); !ok {
-		writeNotFound(w, ErrMeetingNotFound)
+	if proposalID, ok = pathID(r, "id"); !ok {
+		writeNotFound(w, ErrProposalNotFound)
 		return caller, 0, 0, false
 	}
 	if userID, ok = pathID(r, "user_id"); !ok {
 		writeNotFound(w, ErrMemberNotFound)
 		return caller, 0, 0, false
 	}
-	return caller, meetingID, userID, true
+	return caller, proposalID, userID, true
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -94,12 +94,12 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
 		return
 	}
-	meetingID, ok := pathID(r, "id")
+	proposalID, ok := pathID(r, "id")
 	if !ok {
-		writeNotFound(w, ErrMeetingNotFound)
+		writeNotFound(w, ErrProposalNotFound)
 		return
 	}
-	attendances, err := h.svc.List(r.Context(), meetingID)
+	attendances, err := h.svc.List(r.Context(), proposalID)
 	if err != nil {
 		h.writeServiceError(w, err)
 		return
@@ -123,8 +123,10 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrForbidden):
 		api.WriteError(w, http.StatusForbidden, "forbidden", ErrForbidden.Error())
-	case errors.Is(err, ErrMeetingNotFound):
-		writeNotFound(w, ErrMeetingNotFound)
+	case errors.Is(err, ErrProposalNotFound):
+		writeNotFound(w, ErrProposalNotFound)
+	case errors.Is(err, ErrProposalNotPicked):
+		api.WriteError(w, http.StatusConflict, "proposal_not_picked", ErrProposalNotPicked.Error())
 	case errors.Is(err, ErrMemberNotFound):
 		writeNotFound(w, ErrMemberNotFound)
 	default:
@@ -145,7 +147,7 @@ func writeNotFound(w http.ResponseWriter, err error) {
 func toAttendanceResponse(a Attendance) attendanceResponse {
 	return attendanceResponse{
 		ID:          strconv.FormatInt(a.ID, 10),
-		MeetingID:   strconv.FormatInt(a.MeetingID, 10),
+		ProposalID:  strconv.FormatInt(a.ProposalID, 10),
 		UserID:      strconv.FormatInt(a.UserID, 10),
 		UserName:    a.UserName,
 		ConfirmedBy: strconv.FormatInt(a.ConfirmedBy, 10),

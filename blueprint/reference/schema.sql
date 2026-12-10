@@ -119,9 +119,9 @@ create table votes (
 create index votes_user_id_idx on votes (user_id);
 
 -- ---------------------------------------------------------------------------
--- Club readings, meetings, attendance
+-- Club readings and attendance
 -- ---------------------------------------------------------------------------
--- A club reading is one time the club reads a book: its dates and meetings.
+-- A club reading is one time the club reads a book: its dates.
 -- It is created in the same transaction that moves the proposal to
 -- currently_reading. It has no status of its own: read it from the proposal,
 -- so the two can never disagree.
@@ -142,28 +142,21 @@ create table club_readings (
 
 create index club_readings_book_id_idx on club_readings (book_id);
 
-create table meetings (
-    id              bigint generated always as identity primary key,
-    club_reading_id bigint      not null references club_readings (id),
-    scheduled_at    timestamptz not null,
-    location        text,
-    created_by      bigint      not null references users (id),
-    created_at      timestamptz not null default now()
-);
-
-create index meetings_reading_idx on meetings (club_reading_id, scheduled_at);
-
--- A row means "an admin confirmed this member attended".
+-- A row means "an admin confirmed this member took part in this book": one
+-- per member per proposal. Only a proposal in currently_reading or
+-- already_read can get one; that is a Go rule, checked under a lock on the
+-- proposal row (status only moves forward, so a picked proposal stays picked).
 -- Un-confirming deletes the row and writes a reversing XP event.
 -- The surrogate id is what XP events point at, so confirming again later
--- creates a new row, a new id, and a new award.
+-- creates a new row, a new id, and a new award. Ids are never reused.
+-- (Migration 00006 adds proposal_id as the table's last column.)
 create table attendances (
     id           bigint generated always as identity primary key,
-    meeting_id   bigint      not null references meetings (id),
+    proposal_id  bigint      not null references proposals (id),
     user_id      bigint      not null references users (id),
     confirmed_by bigint      not null references users (id),
     confirmed_at timestamptz not null default now(),
-    unique (meeting_id, user_id)
+    constraint attendances_one_per_member unique (proposal_id, user_id)
 );
 
 create index attendances_user_id_idx on attendances (user_id);

@@ -558,83 +558,6 @@ Feature 18, target f62eb6d): still open; P3 stands. Feature 18 edited this
 file (the fake's `memberName`) but not the comment, now at
 proposal_test.go:57.
 
-### F-23 [P3] open - Meeting store database calls run without a deadline
-
-**File:** internal/meeting/store.go:31
-**Found:** 2026-11-27 by /audit independent (scope: current; lens: performance)
-**Why it matters:** coding-standards.md (Context) says every outbound database
-call has a timeout. The new `PgStore` runs `Create` (store.go:31), `Update`
-(:67), `Get` (:101) and `List` (:114, :121) on the bare request context. The
-two write paths hold a `FOR SHARE` lock on the reading's proposal row
-(queries.sql:9, :18) until commit, so a stalled database holds a pool
-connection and blocks an admin's finish of that reading (`FOR UPDATE`,
-internal/reading/queries.sql:28) until the client disconnects. This is the
-same drift as open findings F-04, F-11, F-13 and F-18, repeated in a fifth
-package. Low impact at the project's scale; nothing is reachable without a
-stalled database.
-**Suggested fix:** Fix together with F-04, F-11, F-13 and F-18, preferably once
-in shared middleware or the server (a request-scoped `context.WithTimeout`
-with `defer cancel()`), so every store is covered. Current requirement lost:
-None.
-**Resolution:**
-
-### F-24 [P3] open - Meeting store's SQL, lock, and row mapping have no automated or recorded evidence
-
-**File:** internal/meeting/store.go:30
-**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
-**Why it matters:** The "only while the reading is in progress" rule is
-enforced in `PgStore` and SQL, not in the service: the `for share of p` status
-read (queries.sql:5-18), the `pgx.ErrNoRows` mapping to `ErrReadingNotFound` /
-`ErrNotFound` (store.go:40, :75, :102), the status comparison (store.go:46,
-:81), `ReadingExists` (store.go:114), and the `pgtype.Text` conversions
-(store.go:132-152). Unit tests use a hand-written fake whose reading states
-are Go constants (meeting_test.go:29-45), as the spec allows;
-`go test -cover ./internal/meeting/` reports 64.8% with `store.go`
-unexercised. The spec's Testing section defers the live run to `/check`, the
-spec records no such run, and this review request has Check not required. The
-independent reviewer did not start Docker or query a database. By inspection
-no defect was found: the queries match the schema and compile under sqlc, the
-generated SQL matches `queries.sql`, each write locks one proposal row before
-writing, and no lock cycle exists against `Finish` (which takes `FOR UPDATE`
-on the same row first and only then writes). Same gap class as F-10, F-14 and
-F-19.
-**Suggested fix:** No code change. Run the spec's `/check` sequence against
-`docker compose up --build` (create on the current reading -> 201, edit ->
-200, list, get, unknown reading -> 404, then finish the reading and see 409 on
-create and edit, with `location` omitted returning `null`) and record the
-result here, then close. Current requirement lost: None.
-**Resolution:**
-
-### F-25 [P3] open - A retried create leaves a duplicate meeting that can never be removed
-
-**File:** internal/meeting/handler.go:56
-**Found:** 2026-11-27 by /audit independent (scope: current; lens: quality)
-**Why it matters:** coding-standards.md (HTTP API) says writes a client may
-retry must be idempotent. `POST /v1/readings/{id}/meetings` has no natural key
-and no `Idempotency-Key`, so a double submit or a retry after a lost response
-creates a second identical row (store.go:49; asserted by `TestCreateRoute`,
-handler_test.go:91). The spec states this on purpose and `openapi.yaml`
-documents it, so the code matches its contract. The consequence is larger
-here than for other creates because the same spec has no delete: the
-duplicate stays in every list of that reading permanently, can only be edited
-into something else while the reading is in progress, and Attendance
-(feature 10) will be able to point at it. Low impact: only admins can create
-meetings, in one small club.
-**Suggested fix:** A user decision, not an automatic repair. Either accept it
-(record the reason here), or decide a rule before feature 10 builds on these
-rows: for example an admin-only delete for a meeting with no attendance, or
-answering the existing meeting when the same reading already has one with the
-same `scheduled_at`. The second option changes shipped behavior ("two
-identical calls create two"). Current requirement lost: None for accepting or
-adding delete.
-**Resolution:** Re-examined 2026-11-27 by /audit independent (scope: current,
-Feature 10, target f721180): still open; no user decision is recorded.
-Feature 10 now builds on these rows as its spec states (Open question 4):
-`PUT /v1/meetings/{id}/attendances/{user_id}` works on any existing meeting,
-so a member confirmed on both copies of a duplicated meeting holds two
-attendances and two 10 XP awards (internal/attendance/store.go:49-62). An
-admin can undo one with `DELETE`, which reverses its award.
-
 ### F-26 [P2] open - The attendance transactions that award and reverse XP have never been executed against a database
 
 **File:** internal/attendance/store.go:29
@@ -682,6 +605,21 @@ reports `pgx.ErrNoRows` as before; a new row always joins, because
 `attendances.user_id` is `not null references users (id)` and no query
 hard-deletes a user. The reviewer did not start a server or query the
 database. See F-47.
+Re-examined 2026-12-10 by /audit independent (scope: current, Feature 24,
+target ae54cb5): still open; P2 stands. Feature 24 changes `PgStore.Confirm`
+(store.go:38-53: `LockProposal` now returns the status and a
+`reading_proposal` status returns `ErrProposalNotPicked` after the member
+check) and moves every attendance statement from `meeting_id` to
+`proposal_id`. Partial independent evidence, inside one `begin ... rollback`
+on the local Compose database (no row inserted, so no identity sequence
+advanced; the database was confirmed unchanged afterwards): migration 00006's
+Up applied cleanly; `LockProposal` returned `already_read`,
+`reading_proposal`, and no row for an unknown id; `ProposalExists` returned
+true; `EXPLAIN` of `CreateAttendanceIfAbsent` showed `Conflict Arbiter
+Indexes: attendances_one_per_member`; `ListAttendancesByProposal` uses that
+constraint's index. `sqlc diff` reports the generated code matches. Still
+never run: `PgStore` itself through pgx, the award and reversal writes, and
+the HTTP routes.
 
 ### F-27 [P3] open - Attendance store database calls run without a deadline
 
@@ -706,6 +644,12 @@ Feature 18, target f62eb6d): still open; P3 stands. `Confirm` (store.go:30),
 `Unconfirm` (:92) and `List` (:134, :141) still use the bare request context.
 Feature 18 adds one primary-key join to `users` inside the same statements,
 with no new lock and no new statement.
+Re-examined 2026-12-10 by /audit independent (scope: current, Feature 24,
+target ae54cb5): still open; P3 stands. `Confirm` (store.go:30), `Unconfirm`
+(:99) and `List` (:141, :148) still use the bare request context. The
+`FOR UPDATE` lock is now on the proposal row, so a stalled database while it
+is held also blocks votes (`FOR SHARE`) and a reading finish (`FOR UPDATE`)
+on that proposal, as the spec accepts; same low impact.
 
 ### F-28 [P3] unverified - A confirm can deadlock with a concurrent admin change to the same member
 
@@ -734,7 +678,13 @@ ever observed, either lock the two user rows in the same order as
 `LockActiveAdmins` and `GetActiveUserForUpdate` to `FOR NO KEY UPDATE`, which
 still serialises admin changes but does not conflict with foreign-key checks
 anywhere in the codebase. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-10 by /audit independent (scope: current,
+Feature 24, target ae54cb5): still unverified; P3 stands. The attendance
+insert still checks `user_id` and `confirmed_by` foreign keys against `users`
+(migration 00006 adds the `proposal_id` key last, and that row is already
+locked `FOR UPDATE` by the same transaction), and `ChangeMember` is unchanged,
+so the constructed cycle is the same with the proposal lock in place of the
+meeting lock. Not reproduced.
 
 ### F-29 [P3] open - Reverse's rows-to-reversed mapping has no unit test
 
@@ -1497,31 +1447,6 @@ vacuous handler case, or note that the order is guaranteed by the store.
 Current requirement lost: None.
 **Resolution:**
 
-### F-54 [P3] fixed - schema.md still records that comments and ratings are allowed on any book
-
-**File:** blueprint/reference/schema.md:227
-**Found:** 2026-12-09 by /audit (scope: current; lens: quality)
-**Why it matters:** Under "Decisions on record", schema.md says "Comments and
-ratings attach to the book, and are allowed on any book." Feature 22 reverses
-that decision: a new rating or comment needs a book the club is reading or
-has read (`ErrBookNotRead`, 409 `book_not_read`). The code, `openapi.yaml`,
-the package docs and the overview now agree with each other, but the schema
-reference contradicts them, and a later feature that reads its decisions will
-plan against the old rule.
-**Suggested fix:** Change the line to say comments and ratings attach to the
-book, and new ones are allowed only once one of its proposals is
-`currently_reading` or `already_read`; existing ones stay, and comments stay
-editable and deletable. Current requirement lost: None.
-**Resolution:** Re-examined 2026-12-09 by /audit independent (scope: current,
-Feature 23, target e8c13dc): still open; P3 stands. Feature 23 edits the
-next decision line (schema.md:228-229, now "books rated") but leaves
-schema.md:227 unchanged, as its spec's Out of scope states.
-Fixed 2026-12-09 by /implement (fix/stale-review-rule-in-schema-md): the
-bullet at schema.md:227 now states the Feature 22 rule (new comments and
-ratings only once a proposal of the book is `currently_reading` or
-`already_read`; existing ones stay, comments stay editable and deletable, an
-existing rating on such a book cannot be changed). Awaiting /audit re-review.
-
 ### F-55 [P3] open - The reviewability query and the store's check order have never run against a database
 
 **File:** internal/comment/store.go:36
@@ -1546,4 +1471,118 @@ admin starts a reading of it -> 200 on rating and 201 on comment) and record
 it in the spec. In the tests, either rename the precedence cases to say they
 check the handler's mapping, or add a comment that the order is guaranteed by
 `PgStore`. Current requirement lost: None.
+**Resolution:**
+
+### F-56 [P3] open - Migration 00006 has never been applied by goose, though step 2's done-when says the server started with it
+
+**File:** internal/database/migrations/00006_attendance_per_proposal.sql:8
+**Found:** 2026-12-10 by /audit independent (scope: current; lens: tests)
+**Why it matters:** Step 2 is checked and the spec is `verified`, but its
+done-when ("with `docker compose up -d db` and `go run .`, the server logs the
+migration as applied and starts", current-feature.md:99) has no recorded run,
+and the spec's own Testing section says "nobody has run that yet"
+(current-feature.md:233). The local Compose database still reports
+`goose_db_version` 5, with `attendances.meeting_id` and the `meetings` table
+present, so goose has not applied 00006 there. The migration runs at startup
+before the server listens, so a failure would stop the server. Independent
+partial evidence, inside one `begin ... rollback` on that database (state
+confirmed unchanged afterwards): the Up statements applied cleanly and
+produced the table `schema.sql` describes (`proposal_id` not null, FK to
+`proposals`, unique `attendances_one_per_member`, `attendances_user_id_idx`
+kept, `meetings` gone); the Down statements then restored `meeting_id`, the
+`attendances_meeting_id_user_id_key` constraint and `meetings` with its
+index. Not observed: goose's own run and version bookkeeping, and the server
+starting on the migrated schema.
+**Suggested fix:** No code change. Before `/complete`, run the done-when as
+written (`docker compose up -d db`, then `go run .` with the env vars from
+AGENTS.md), record in the spec that the log shows version 6 applied and the
+server listening, then close. Current requirement lost: None.
+**Resolution:**
+
+### F-57 [P3] open - The spec says Confirm checks the picked status before the member, but the code checks the member first
+
+**File:** internal/attendance/store.go:42
+**Found:** 2026-12-10 by /audit independent (scope: current; lens: quality)
+**Why it matters:** Build step 2 says "Confirm: after the lock, a
+`reading_proposal` status returns `ErrProposalNotPicked`; then the existing
+active-member check, insert, and XP award run unchanged"
+(current-feature.md:76-78). The code runs `ActiveUserExists` (store.go:42)
+and only then the status check (store.go:51), with a comment pointing at
+"Order of checks" in `openapi.yaml` (existence `404` before state `409`).
+`TestRoutesErrors` asserts the built order ("confirm: unknown member on
+unpicked proposal" -> 404, handler_test.go:130). The built order agrees with
+the project-wide API contract and with the spec's own "then not-found /
+conflict" clause, so the behavior is the better choice; the spec bullet is
+what is wrong. The verified spec is archived as the record of this feature,
+and it contradicts the shipped behavior.
+**Suggested fix:** Correct the step 2 bullet to say the active-member check
+runs first and a `reading_proposal` status then returns
+`ErrProposalNotPicked`, matching "Order of checks". No code change. Current
+requirement lost: None.
+**Resolution:**
+
+### F-58 [P3] open - The spec's "no token: 401" handler test for the attendance routes was not added
+
+**File:** internal/attendance/handler_test.go:173
+**Found:** 2026-12-10 by /audit independent (scope: current; lens: tests)
+**Why it matters:** The Testing section lists "no token: `401`" among the
+`handler_test.go` cases on the new paths (current-feature.md:225). No
+attendance test sends a request without a token: `newTestMux` always
+replaces `account.RequireAuth` with `withCaller` or `passThrough`, and
+`TestRoutesWithoutIdentity` asserts `500` for a broken middleware, not `401`.
+The behavior itself is very likely correct: all three routes are wrapped in
+`h.requireAuth` (handler.go:29-31) and `main.go` passes
+`accounts.RequireAuth`, which `TestRequireAuth` (internal/account/handler_test.go:15)
+covers. The gap is a listed test that does not exist while the step is
+checked off.
+**Suggested fix:** Either add a small test that registers the handler with
+a stand-in middleware answering `401` and asserts no store call, or drop the
+item from the spec's Testing list with a note that `401` is covered by
+`account.RequireAuth`'s tests. Current requirement lost: None.
+**Resolution:**
+
+### F-59 [P3] open - xp.go still describes the attendance award as attendance at a meeting
+
+**File:** internal/xp/xp.go:27
+**Found:** 2026-12-10 by /audit independent (scope: current; lens: quality)
+**Why it matters:** The doc comment on `RuleAttendanceConfirmed` reads
+"the rule_key of the award for a confirmed attendance at a meeting".
+Meetings no longer exist after this feature; attendance is per picked
+proposal. It is the only remaining mention of meetings in Go code outside
+the migration and the old-path test, and the spec's goal is that meetings
+are removed. Doc-only; no behavior is affected.
+**Suggested fix:** Change it to "a confirmed attendance of a picked
+proposal" (or "of a book the club read"). Current requirement lost: None.
+**Resolution:**
+
+### F-60 [P3] open - The attendance fake store matches attendances by member only, ignoring the proposal
+
+**File:** internal/attendance/attendance_test.go:52
+**Found:** 2026-12-10 by /audit (scope: current; lens: tests)
+**Why it matters:** The real store keys an attendance on `(proposal_id, user_id)`.
+The fake's `Confirm` treats a member as already confirmed if they have an
+attendance on any proposal, and its `Unconfirm` deletes the member's first
+attendance whatever `proposalID` was given. `TestListAnyMemberAndUnpicked`
+already calls `Unconfirm(unpickedProposal, 7)` after confirming member 7 on
+proposal 4: the fake silently deletes the proposal-4 attendance, and the test
+passes only because it asserts nothing afterwards. The fake cannot catch a
+service or handler regression in per-proposal behavior, and no test covers a
+member attending two picked proposals.
+**Suggested fix:** Match on `a.ProposalID == proposalID && a.UserID == userID`
+in the fake's `Confirm` and `Unconfirm`. Make a second proposal picked in the
+fake, and add a case that confirms one member on both and un-confirms one,
+asserting the other remains. Current requirement lost: None.
+**Resolution:**
+
+### F-61 [P3] open - schema.md's XP example shows 20 points for an attendance; the code awards 10
+
+**File:** blueprint/reference/schema.md:209
+**Found:** 2026-12-10 by /audit (scope: current; lens: quality)
+**Why it matters:** The XP ledger example rows show `+20` / `-20` for
+`attendance_confirmed`, but `xp.AttendanceConfirmedPoints` is `10`
+(internal/xp/xp.go:38), which `openapi.yaml` also documents. The drift is
+older than this feature, but feature 24 edited this file's attendance rules
+and left the example inconsistent with them.
+**Suggested fix:** Change the example to `+10` / `-10`. Current requirement
+lost: None.
 **Resolution:**

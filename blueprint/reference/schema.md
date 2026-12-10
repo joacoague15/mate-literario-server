@@ -23,9 +23,8 @@ erDiagram
   books ||--o{ comments : has
   books ||--o{ ratings : has
   proposals ||--o{ votes : receives
+  proposals ||--o{ attendances : "attended by"
   proposals ||--o| club_readings : becomes
-  club_readings ||--o{ meetings : schedules
-  meetings ||--o{ attendances : records
   users {
     bigint id PK
     text email UK
@@ -66,15 +65,9 @@ erDiagram
     date starts_on
     date ends_on
   }
-  meetings {
-    bigint id PK
-    bigint club_reading_id FK
-    timestamptz scheduled_at
-    text location
-  }
   attendances {
     bigint id PK
-    bigint meeting_id FK
+    bigint proposal_id FK
     bigint user_id FK
     bigint confirmed_by FK
     timestamptz confirmed_at
@@ -116,9 +109,8 @@ self-reference on `xp_events.reverses_event_id`.
 | `book_files` | A downloadable file of a book (epub, pdf or mobi). Stores the Supabase path only. |
 | `proposals` | A member recommending a book. Its `status` tracks the book's life in the club. |
 | `votes` | One member's vote for one proposal. |
-| `club_readings` | The club reading a book: dates and meetings. Created when a proposal is picked. |
-| `meetings` | A club meeting about a reading. |
-| `attendances` | An admin confirming a member attended a meeting. |
+| `club_readings` | The club reading a book: its dates. Created when a proposal is picked. |
+| `attendances` | An admin confirming a member took part in a picked proposal's book. |
 | `comments` | A member's comment on a book; at most one live comment per member per book. |
 | `ratings` | A member's score for a book, 1 to 10. |
 | `xp_events` | One line in the XP ledger: points given or reversed. |
@@ -135,10 +127,12 @@ Views:
 - A **user** makes many proposals, votes, comments and ratings, has many
   attendances, and earns many XP events.
 - A **book** has many files, proposals, comments and ratings.
-- A **proposal** belongs to one book and one member, and receives many votes.
+- A **proposal** belongs to one book and one member, and receives many votes
+  and many attendances.
 - A **proposal** becomes at most one **club reading**. Every club reading comes
   from exactly one proposal.
-- A **club reading** has many meetings. A **meeting** has many attendances.
+- An **attendance** links one member to one picked proposal; users and
+  proposals are many-to-many through it.
 
 ## Book lifecycle
 
@@ -165,7 +159,7 @@ A proposal cannot be withdrawn, and proposal rows are never deleted.
 | One vote per member per proposal | Primary key `(proposal_id, user_id)` |
 | One reading per proposal, and a reading needs a proposal | `proposal_id` is `not null unique` |
 | A reading's book is its proposal's book | Composite foreign key `(proposal_id, book_id)` |
-| One attendance per member per meeting | Unique on `(meeting_id, user_id)` |
+| One attendance per member per proposal | Unique `attendances_one_per_member` on `(proposal_id, user_id)` |
 | One rating per member per book, scored 1 to 10 | Primary key `(book_id, user_id)` plus a check |
 | One live comment per member per book | Partial unique index `comments_one_live_per_member` on `(book_id, user_id)` where `deleted_at` is null |
 | No double XP for the same thing | Partial unique index on `(user_id, rule_key, source_type, source_id)` |
@@ -188,6 +182,9 @@ single transaction.
 - **An admin adding a book nobody proposed.** Creates the proposal and the
   reading together.
 - **Voting.** Only proposals in `reading_proposal` can be voted on.
+- **Attendance.** Only proposals in `currently_reading` or `already_read` can
+  get one. The proposal row is locked first, so attendance changes on one
+  proposal run one after another.
 - **Removing a member.** Soft delete: set `users.deleted_at`. Their comments,
   votes and XP history stay.
 - **A second proposal for a book that already has a live one.** The insert
@@ -229,14 +226,16 @@ Example: an admin confirms an attendance, then un-confirms it.
   `currently_reading` or `already_read`). Existing ones stay; comments stay
   editable and deletable, but an existing rating on such a book cannot be
   changed.
-- No reading progress and no "books read" stat. The profile shows meetings
-  attended, books rated, XP and level.
+- No reading progress and no "books read" stat. The profile shows books
+  attended (confirmed attendances), books rated, XP and level.
+- No meetings: attendance is recorded per book, not per meeting, and no
+  meeting dates or places are stored.
 - Farming XP by making many proposals is accepted.
 - Book files are private in Supabase Storage. The Go server issues a
   short-lived signed link per download.
 
 ## Deferred
 
-- Meeting reminders
+- Reminders
 - Native mobile app
 - More XP rules

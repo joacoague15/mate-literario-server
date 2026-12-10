@@ -29,9 +29,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /v1/library", h.requireAuth(http.HandlerFunc(h.list)))
 }
 
-// The three nested objects have the fields of the Book, Proposal, and Reading
-// schemas in openapi.yaml, as the book, proposal, and reading endpoints return
-// them.
+// The two nested objects have the fields of the Book and Proposal schemas in
+// openapi.yaml, as the book and proposal endpoints return them.
 
 type bookResponse struct {
 	ID        string  `json:"id"`
@@ -52,23 +51,16 @@ type proposalResponse struct {
 	CreatedAt      string  `json:"created_at"`
 	VoteCount      int64   `json:"vote_count"`
 	Voted          bool    `json:"voted"`
-}
-
-type readingResponse struct {
-	ID         string  `json:"id"`
-	ProposalID string  `json:"proposal_id"`
-	BookID     string  `json:"book_id"`
-	Status     string  `json:"status"`
-	StartsOn   *string `json:"starts_on"` // null, never omitted, when unset
-	EndsOn     *string `json:"ends_on"`   // null, never omitted, when unset
-	CreatedBy  string  `json:"created_by"`
-	CreatedAt  string  `json:"created_at"`
+	// The picked fields are null, never omitted, while reading_proposal.
+	PickedBy *string `json:"picked_by"`
+	PickedAt *string `json:"picked_at"`
+	StartsOn *string `json:"starts_on"`
+	EndsOn   *string `json:"ends_on"`
 }
 
 type entryResponse struct {
 	Book     bookResponse     `json:"book"`
 	Proposal proposalResponse `json:"proposal"`
-	Reading  *readingResponse `json:"reading"` // null when the proposal has no reading
 }
 
 type pageResponse struct {
@@ -116,7 +108,6 @@ func (h *Handler) internalError(w http.ResponseWriter, err error) {
 
 func toEntryResponse(e Entry) entryResponse {
 	bookID := strconv.FormatInt(e.Book.ID, 10)
-	proposalID := strconv.FormatInt(e.Proposal.ID, 10)
 	resp := entryResponse{
 		Book: bookResponse{
 			ID:        bookID,
@@ -127,7 +118,7 @@ func toEntryResponse(e Entry) entryResponse {
 			CreatedAt: formatTime(e.Book.CreatedAt),
 		},
 		Proposal: proposalResponse{
-			ID:             proposalID,
+			ID:             strconv.FormatInt(e.Proposal.ID, 10),
 			BookID:         bookID,
 			ProposedBy:     strconv.FormatInt(e.Proposal.ProposedBy, 10),
 			ProposedByName: e.Proposal.ProposedByName,
@@ -136,19 +127,17 @@ func toEntryResponse(e Entry) entryResponse {
 			CreatedAt:      formatTime(e.Proposal.CreatedAt),
 			VoteCount:      e.Proposal.VoteCount,
 			Voted:          e.Proposal.Voted,
+			StartsOn:       formatDate(e.Proposal.StartsOn),
+			EndsOn:         formatDate(e.Proposal.EndsOn),
 		},
 	}
-	if e.Reading != nil {
-		resp.Reading = &readingResponse{
-			ID:         strconv.FormatInt(e.Reading.ID, 10),
-			ProposalID: proposalID,
-			BookID:     bookID,
-			Status:     e.Proposal.Status, // a reading has no status of its own
-			StartsOn:   formatDate(e.Reading.StartsOn),
-			EndsOn:     formatDate(e.Reading.EndsOn),
-			CreatedBy:  strconv.FormatInt(e.Reading.CreatedBy, 10),
-			CreatedAt:  formatTime(e.Reading.CreatedAt),
-		}
+	if e.Proposal.PickedBy != nil {
+		pickedBy := strconv.FormatInt(*e.Proposal.PickedBy, 10)
+		resp.Proposal.PickedBy = &pickedBy
+	}
+	if e.Proposal.PickedAt != nil {
+		pickedAt := formatTime(*e.Proposal.PickedAt)
+		resp.Proposal.PickedAt = &pickedAt
 	}
 	return resp
 }

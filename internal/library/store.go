@@ -67,16 +67,16 @@ func toEntry(r librarydb.ListLibraryEntriesRow) Entry {
 		pitch := r.Pitch.String
 		e.Proposal.Pitch = &pitch
 	}
-	// The left join found a reading only when its id is not null.
-	if r.ReadingID.Valid {
-		e.Reading = &Reading{
-			ID:        r.ReadingID.Int64,
-			StartsOn:  fromDate(r.StartsOn),
-			EndsOn:    fromDate(r.EndsOn),
-			CreatedBy: r.ReadingCreatedBy.Int64,
-			CreatedAt: r.ReadingCreatedAt.Time,
-		}
+	if r.PickedBy.Valid {
+		pickedBy := r.PickedBy.Int64
+		e.Proposal.PickedBy = &pickedBy
 	}
+	if r.PickedAt.Valid {
+		pickedAt := r.PickedAt.Time
+		e.Proposal.PickedAt = &pickedAt
+	}
+	e.Proposal.StartsOn = fromDate(r.StartsOn)
+	e.Proposal.EndsOn = fromDate(r.EndsOn)
 	return e
 }
 

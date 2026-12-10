@@ -22,6 +22,15 @@ type fakeStore struct {
 	calls     int
 	lastPitch *string
 	err       error // returned by every call when set
+
+	// Reading starts record which method ran and with what, then answer with
+	// startErr, the existing proposal, or a newly picked one. Finish follows
+	// the real store's rules on byID, including the date check.
+	startErr                                error     // returned by both start methods when set
+	existing                                *Proposal // returned with created false when set
+	proposalCalls, bookCalls, finishCalls   int
+	lastSourceID, lastAdminID, lastFinishBy int64
+	lastStartsOn, lastEndsOn                *time.Time
 }
 
 func newFakeStore(bookIDs ...int64) *fakeStore {

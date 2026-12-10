@@ -24,7 +24,6 @@ erDiagram
   books ||--o{ ratings : has
   proposals ||--o{ votes : receives
   proposals ||--o{ attendances : "attended by"
-  proposals ||--o| club_readings : becomes
   users {
     bigint id PK
     text email UK
@@ -53,17 +52,14 @@ erDiagram
     bigint proposed_by FK
     proposal_status status
     text pitch
+    bigint picked_by FK
+    timestamptz picked_at
+    date starts_on
+    date ends_on
   }
   votes {
     bigint proposal_id PK,FK
     bigint user_id PK,FK
-  }
-  club_readings {
-    bigint id PK
-    bigint proposal_id FK,UK
-    bigint book_id FK
-    date starts_on
-    date ends_on
   }
   attendances {
     bigint id PK
@@ -97,7 +93,8 @@ erDiagram
 ```
 
 The diagram leaves out `created_at` columns, the lines for audit columns
-(`created_by`, `uploaded_by`, `confirmed_by`, all pointing at `users`), and the
+(`created_by`, `uploaded_by`, `confirmed_by`, `picked_by`, all pointing at
+`users`), and the
 self-reference on `xp_events.reverses_event_id`.
 
 ## Tables
@@ -107,9 +104,8 @@ self-reference on `xp_events.reverses_event_id`.
 | `users` | A member. An admin is a member with `is_admin = true`. |
 | `books` | A book in the catalog, whether or not the club ever reads it. |
 | `book_files` | A downloadable file of a book (epub, pdf or mobi). Stores the Supabase path only. |
-| `proposals` | A member recommending a book. Its `status` tracks the book's life in the club. |
+| `proposals` | A member recommending a book. Its `status` tracks the book's life in the club; once picked it is a club reading and holds who picked it, when, and its dates. |
 | `votes` | One member's vote for one proposal. |
-| `club_readings` | The club reading a book: its dates. Created when a proposal is picked. |
 | `attendances` | An admin confirming a member took part in a picked proposal's book. |
 | `comments` | A member's comment on a book; at most one live comment per member per book. |
 | `ratings` | A member's score for a book, 1 to 10. |
@@ -129,21 +125,21 @@ Views:
 - A **book** has many files, proposals, comments and ratings.
 - A **proposal** belongs to one book and one member, and receives many votes
   and many attendances.
-- A **proposal** becomes at most one **club reading**. Every club reading comes
-  from exactly one proposal.
+- A picked **proposal** is one **club reading**: one proposal is one reading,
+  and a read book proposed again is a new proposal.
 - An **attendance** links one member to one picked proposal; users and
   proposals are many-to-many through it.
 
 ## Book lifecycle
 
 `proposals.status` is the only place that says where a book is in the club's
-life. `club_readings` has no status of its own and reads it from its proposal.
+life.
 
-| Status | Meaning | `club_readings` row |
+| Status | Meaning | Picked fields (`picked_by`, `picked_at`, `starts_on`, `ends_on`) |
 |---|---|---|
-| `reading_proposal` | Proposed, collecting votes | None |
-| `currently_reading` | An admin picked it; the club is reading it | Exists |
-| `already_read` | The club finished it | Exists |
+| `reading_proposal` | Proposed, collecting votes | All null |
+| `currently_reading` | An admin picked it; the club is reading it | `picked_by` and `picked_at` set; dates optional |
+| `already_read` | The club finished it | `picked_by` and `picked_at` set; dates optional |
 
 A proposal cannot be withdrawn, and proposal rows are never deleted.
 
@@ -157,8 +153,8 @@ A proposal cannot be withdrawn, and proposal rows are never deleted.
 | One live proposal per book | Partial unique index on `book_id` where status is `reading_proposal` |
 | One book being read at a time | Partial unique index where status is `currently_reading` |
 | One vote per member per proposal | Primary key `(proposal_id, user_id)` |
-| One reading per proposal, and a reading needs a proposal | `proposal_id` is `not null unique` |
-| A reading's book is its proposal's book | Composite foreign key `(proposal_id, book_id)` |
+| Picked fields set exactly when a proposal is past `reading_proposal` | Check `proposals_picked_fields` |
+| A reading never ends before it starts | Check `proposals_dates_in_order` |
 | One attendance per member per proposal | Unique `attendances_one_per_member` on `(proposal_id, user_id)` |
 | One rating per member per book, scored 1 to 10 | Primary key `(book_id, user_id)` plus a check |
 | One live comment per member per book | Partial unique index `comments_one_live_per_member` on `(book_id, user_id)` where `deleted_at` is null |
@@ -177,10 +173,10 @@ single transaction.
   A constraint cannot see another transaction's uncommitted change, so two
   admins demoting each other at the same moment would both pass without the
   lock.
-- **Picking a book.** Moving a proposal to `currently_reading` and inserting
-  its `club_readings` row happen together.
-- **An admin adding a book nobody proposed.** Creates the proposal and the
-  reading together.
+- **Picking a book.** Moving a proposal to `currently_reading` and setting its
+  picked fields happen in one update.
+- **An admin adding a book nobody proposed.** Creates the proposal already
+  picked.
 - **Voting.** Only proposals in `reading_proposal` can be voted on.
 - **Attendance.** Only proposals in `currently_reading` or `already_read` can
   get one. The proposal row is locked first, so attendance changes on one

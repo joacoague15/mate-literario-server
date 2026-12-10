@@ -1,6 +1,8 @@
-// Package proposal holds book proposals and their votes: a member recommends a
-// catalog book for the club to read, with at most one open proposal per book,
-// and members vote for the open proposals they want to read.
+// Package proposal holds book proposals, their votes, and their readings: a
+// member recommends a catalog book for the club to read, with at most one open
+// proposal per book, and members vote for the open proposals they want to
+// read. An admin picks a proposal (or adds a book directly) to start the club
+// reading it, and later marks it as read. Only one book is read at a time.
 package proposal
 
 import (
@@ -47,6 +49,13 @@ type Proposal struct {
 	CreatedAt      time.Time
 	VoteCount      int64 // votes from members who are not removed
 	Voted          bool  // whether the caller has voted
+	// The picked fields are nil while the proposal is reading_proposal.
+	// PickedBy and PickedAt are set once it is picked; the dates stay
+	// optional.
+	PickedBy *int64     // the admin who started the reading
+	PickedAt *time.Time // when it was picked
+	StartsOn *time.Time // a date at UTC midnight; nil when unset
+	EndsOn   *time.Time // a date at UTC midnight; nil when unset
 }
 
 // Store persists proposals.
@@ -66,6 +75,25 @@ type Store interface {
 	// ErrVotingClosed when the proposal is not reading_proposal.
 	Vote(ctx context.Context, proposalID, userID int64) (Proposal, error)
 	Unvote(ctx context.Context, proposalID, userID int64) (Proposal, error)
+
+	// StartFromProposal moves an open proposal to currently_reading and sets
+	// its picked fields, picked by adminID. If the proposal is already the
+	// current reading it returns it unchanged (created false). It returns
+	// ErrNotFound, ErrProposalNotOpen for a proposal already read, or
+	// ErrReadingInProgress when another reading is in progress.
+	StartFromProposal(ctx context.Context, proposalID, adminID int64, startsOn, endsOn *time.Time) (p Proposal, created bool, err error)
+	// StartFromBook starts a reading of bookID: it picks the book's open
+	// proposal, or inserts a picked proposal owned by adminID when there is
+	// none. If the book is already the current reading it returns that
+	// proposal unchanged (created false). It returns ErrBookNotFound, or
+	// ErrReadingInProgress when another reading is in progress.
+	StartFromBook(ctx context.Context, bookID, adminID int64, startsOn, endsOn *time.Time) (p Proposal, created bool, err error)
+	// Finish moves a currently_reading proposal to already_read and stores
+	// endsOn when it is not nil. A finished proposal is returned unchanged.
+	// It returns ErrNotFound, ErrNotPicked for a reading_proposal, or a
+	// *ValidationError when endsOn is before the stored starts_on. The
+	// proposal is read for callerID.
+	Finish(ctx context.Context, id, callerID int64, endsOn *time.Time) (Proposal, error)
 }
 
 // Service holds the proposal rules.

@@ -90,7 +90,25 @@ create table proposals (
     status      proposal_status not null default 'reading_proposal',
     pitch       text,
     created_at  timestamptz     not null default now(),
-    unique (id, book_id)    -- target of the composite FK in club_readings
+    -- Once picked, a proposal is a club reading: who picked it, when, and its
+    -- optional dates. (Migration 00007 adds these as the last columns.)
+    picked_by   bigint          references users (id),
+    picked_at   timestamptz,
+    starts_on   date,
+    ends_on     date,
+    -- The picked fields are set exactly when status is past
+    -- reading_proposal; the dates stay optional. Picking sets the status and
+    -- the picked fields in one update.
+    constraint proposals_picked_fields check (
+        (status = 'reading_proposal'
+            and picked_by is null and picked_at is null
+            and starts_on is null and ends_on is null)
+        or (status <> 'reading_proposal'
+            and picked_by is not null and picked_at is not null)
+    ),
+    constraint proposals_dates_in_order check (
+        starts_on is null or ends_on is null or ends_on >= starts_on
+    )
 );
 
 -- One live proposal per book: a second proposal for the same book fails,
@@ -119,29 +137,8 @@ create table votes (
 create index votes_user_id_idx on votes (user_id);
 
 -- ---------------------------------------------------------------------------
--- Club readings and attendance
+-- Attendance
 -- ---------------------------------------------------------------------------
--- A club reading is one time the club reads a book: its dates.
--- It is created in the same transaction that moves the proposal to
--- currently_reading. It has no status of its own: read it from the proposal,
--- so the two can never disagree.
--- An admin adding a book nobody proposed creates the proposal and the
--- reading together.
-create table club_readings (
-    id          bigint generated always as identity primary key,
-    proposal_id bigint      not null unique,
-    book_id     bigint      not null references books (id),
-    starts_on   date,
-    ends_on     date,
-    created_by  bigint      not null references users (id),
-    created_at  timestamptz not null default now(),
-    check (starts_on is null or ends_on is null or ends_on >= starts_on),
-    -- The reading's book must be the proposal's book.
-    foreign key (proposal_id, book_id) references proposals (id, book_id)
-);
-
-create index club_readings_book_id_idx on club_readings (book_id);
-
 -- A row means "an admin confirmed this member took part in this book": one
 -- per member per proposal. Only a proposal in currently_reading or
 -- already_read can get one; that is a Go rule, checked under a lock on the

@@ -1,4 +1,4 @@
-package reading
+package proposal
 
 import (
 	"context"
@@ -14,90 +14,86 @@ var (
 	member = account.Identity{SessionID: 2, UserID: 8}
 )
 
-// fakeStore keeps readings in memory. A start records which method ran and
-// with what, then answers with startErr, the existing reading, or a new one.
-// Finish follows the real store's rules, including the date check.
-type fakeStore struct {
-	readings map[int64]Reading
-	nextID   int64
+// pickedAt is the time the fake gives every pick.
+var pickedAt = time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)
 
-	startErr error    // returned by both start methods when set
-	existing *Reading // returned with created false when set
-
-	proposalCalls, bookCalls, finishCalls, getCalls int
-	lastSourceID, lastAdminID                       int64
-	lastStartsOn, lastEndsOn                        *time.Time
-}
-
-func newFakeStore() *fakeStore {
-	return &fakeStore{readings: map[int64]Reading{}}
-}
-
-func (f *fakeStore) start(proposalID, bookID, adminID int64, startsOn, endsOn *time.Time) (Reading, bool, error) {
+func (f *fakeStore) start(proposalID, bookID, adminID int64, startsOn, endsOn *time.Time) (Proposal, bool, error) {
 	f.lastAdminID, f.lastStartsOn, f.lastEndsOn = adminID, startsOn, endsOn
 	if f.startErr != nil {
-		return Reading{}, false, f.startErr
+		return Proposal{}, false, f.startErr
 	}
 	if f.existing != nil {
-		return *f.existing, false, nil
+		return f.readFor(*f.existing, adminID), false, nil
 	}
-	f.nextID++
-	r := Reading{
-		ID:         f.nextID,
-		ProposalID: proposalID,
+	at := pickedAt
+	p := Proposal{
+		ID:         proposalID,
 		BookID:     bookID,
+		ProposedBy: 3,
 		Status:     "currently_reading",
+		CreatedAt:  time.Date(2026, 11, 26, 18, 0, 0, 0, time.UTC),
+		PickedBy:   &adminID,
+		PickedAt:   &at,
 		StartsOn:   startsOn,
 		EndsOn:     endsOn,
-		CreatedBy:  adminID,
-		CreatedAt:  time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC),
 	}
-	f.readings[r.ID] = r
-	return r, true, nil
+	f.byID[p.ID] = p
+	return f.readFor(p, adminID), true, nil
 }
 
-func (f *fakeStore) StartFromProposal(_ context.Context, proposalID, adminID int64, startsOn, endsOn *time.Time) (Reading, bool, error) {
+func (f *fakeStore) StartFromProposal(_ context.Context, proposalID, adminID int64, startsOn, endsOn *time.Time) (Proposal, bool, error) {
 	f.proposalCalls++
 	f.lastSourceID = proposalID
 	return f.start(proposalID, 12, adminID, startsOn, endsOn)
 }
 
-func (f *fakeStore) StartFromBook(_ context.Context, bookID, adminID int64, startsOn, endsOn *time.Time) (Reading, bool, error) {
+func (f *fakeStore) StartFromBook(_ context.Context, bookID, adminID int64, startsOn, endsOn *time.Time) (Proposal, bool, error) {
 	f.bookCalls++
 	f.lastSourceID = bookID
 	return f.start(5, bookID, adminID, startsOn, endsOn)
 }
 
-func (f *fakeStore) Finish(_ context.Context, id int64, endsOn *time.Time) (Reading, error) {
+func (f *fakeStore) Finish(_ context.Context, id, callerID int64, endsOn *time.Time) (Proposal, error) {
 	f.finishCalls++
-	r, ok := f.readings[id]
-	if !ok {
-		return Reading{}, ErrNotFound
+	f.lastFinishBy = callerID
+	if f.err != nil {
+		return Proposal{}, f.err
 	}
-	if r.Status == "already_read" {
-		return r, nil
+	p, ok := f.byID[id]
+	if !ok {
+		return Proposal{}, ErrNotFound
+	}
+	switch p.Status {
+	case "reading_proposal":
+		return Proposal{}, ErrNotPicked
+	case "already_read":
+		return f.readFor(p, callerID), nil
+	}
+	if err := checkDateRange(p.StartsOn, endsOn); err != nil {
+		return Proposal{}, err
 	}
 	if endsOn != nil {
-		if err := checkDateRange(r.StartsOn, endsOn); err != nil {
-			return Reading{}, err
-		}
-		r.EndsOn = endsOn
+		p.EndsOn = endsOn
 	}
-	r.Status = "already_read"
-	f.readings[id] = r
-	return r, nil
+	p.Status = "already_read"
+	f.byID[id] = p
+	return f.readFor(p, callerID), nil
 }
 
-func (f *fakeStore) Get(_ context.Context, id int64) (Reading, error) {
-	f.getCalls++
-	r, ok := f.readings[id]
-	if !ok {
-		return Reading{}, ErrNotFound
+// withPicked adds proposal 31 of book 12, picked by admin 7, to store.
+func withPicked(t *testing.T, store *fakeStore, startsOn, endsOn string) *fakeStore {
+	t.Helper()
+	by, at := admin.UserID, pickedAt
+	p := Proposal{ID: 31, BookID: 12, ProposedBy: 3, Status: "currently_reading", PickedBy: &by, PickedAt: &at}
+	if startsOn != "" {
+		p.StartsOn = date(t, startsOn)
 	}
-	return r, nil
+	if endsOn != "" {
+		p.EndsOn = date(t, endsOn)
+	}
+	store.byID[p.ID] = p
+	return store
 }
-
-func ptr(s string) *string { return &s }
 
 func date(t *testing.T, s string) *time.Time {
 	t.Helper()
@@ -118,7 +114,7 @@ func sameDate(a, b *time.Time) bool {
 func TestStartRoutesEachSource(t *testing.T) {
 	t.Run("proposal", func(t *testing.T) {
 		store := newFakeStore()
-		r, created, err := NewService(store).Start(context.Background(), admin, StartInput{
+		p, created, err := NewService(store).Start(context.Background(), admin, StartInput{
 			ProposalID: ptr("31"), StartsOn: ptr("2026-12-01"), EndsOn: ptr("2026-12-31"),
 		})
 		if err != nil || !created {
@@ -127,8 +123,8 @@ func TestStartRoutesEachSource(t *testing.T) {
 		if store.proposalCalls != 1 || store.bookCalls != 0 || store.lastSourceID != 31 {
 			t.Errorf("store calls: proposal %d, book %d, id %d; want 1, 0, 31", store.proposalCalls, store.bookCalls, store.lastSourceID)
 		}
-		if store.lastAdminID != admin.UserID || r.CreatedBy != admin.UserID {
-			t.Errorf("admin id = %d, created_by = %d; want the caller %d", store.lastAdminID, r.CreatedBy, admin.UserID)
+		if store.lastAdminID != admin.UserID || p.PickedBy == nil || *p.PickedBy != admin.UserID {
+			t.Errorf("admin id = %d, picked_by = %v; want the caller %d", store.lastAdminID, p.PickedBy, admin.UserID)
 		}
 		if !sameDate(store.lastStartsOn, date(t, "2026-12-01")) || !sameDate(store.lastEndsOn, date(t, "2026-12-31")) {
 			t.Errorf("dates = %v, %v; want 2026-12-01, 2026-12-31", store.lastStartsOn, store.lastEndsOn)
@@ -151,10 +147,10 @@ func TestStartRoutesEachSource(t *testing.T) {
 
 	t.Run("already the current reading", func(t *testing.T) {
 		store := newFakeStore()
-		store.existing = &Reading{ID: 4, ProposalID: 31, BookID: 12, Status: "currently_reading"}
-		r, created, err := NewService(store).Start(context.Background(), admin, StartInput{ProposalID: ptr("31")})
-		if err != nil || created || r.ID != 4 {
-			t.Errorf("Start = reading %d, created %v, err %v; want reading 4, not created", r.ID, created, err)
+		store.existing = &Proposal{ID: 31, BookID: 12, Status: "currently_reading"}
+		p, created, err := NewService(store).Start(context.Background(), admin, StartInput{ProposalID: ptr("31")})
+		if err != nil || created || p.ID != 31 {
+			t.Errorf("Start = proposal %d, created %v, err %v; want proposal 31, not created", p.ID, created, err)
 		}
 	})
 }
@@ -204,7 +200,7 @@ func TestStartRejectsBeforeTheStore(t *testing.T) {
 }
 
 func TestStartKeepsStoreErrors(t *testing.T) {
-	for _, want := range []error{ErrProposalNotFound, ErrBookNotFound, ErrProposalNotOpen, ErrReadingInProgress} {
+	for _, want := range []error{ErrNotFound, ErrBookNotFound, ErrProposalNotOpen, ErrReadingInProgress} {
 		store := newFakeStore()
 		store.startErr = want
 		_, _, err := NewService(store).Start(context.Background(), admin, StartInput{ProposalID: ptr("31")})
@@ -216,14 +212,12 @@ func TestStartKeepsStoreErrors(t *testing.T) {
 
 func TestFinish(t *testing.T) {
 	newStore := func(t *testing.T) *fakeStore {
-		store := newFakeStore()
-		store.readings[4] = Reading{ID: 4, ProposalID: 31, BookID: 12, Status: "currently_reading", StartsOn: date(t, "2026-12-01"), EndsOn: date(t, "2026-12-31")}
-		return store
+		return withPicked(t, newFakeStore(), "2026-12-01", "2026-12-31")
 	}
 
 	t.Run("not an admin", func(t *testing.T) {
 		store := newStore(t)
-		_, err := NewService(store).Finish(context.Background(), member, 4, nil)
+		_, err := NewService(store).Finish(context.Background(), member, 31, nil)
 		if !errors.Is(err, ErrForbidden) || store.finishCalls != 0 {
 			t.Errorf("err = %v, store calls = %d; want ErrForbidden and no call", err, store.finishCalls)
 		}
@@ -231,7 +225,7 @@ func TestFinish(t *testing.T) {
 
 	t.Run("malformed ends_on", func(t *testing.T) {
 		store := newStore(t)
-		_, err := NewService(store).Finish(context.Background(), admin, 4, ptr("tomorrow"))
+		_, err := NewService(store).Finish(context.Background(), admin, 31, ptr("tomorrow"))
 		var verr *ValidationError
 		if !errors.As(err, &verr) || store.finishCalls != 0 {
 			t.Errorf("err = %v, store calls = %d; want a validation error and no call", err, store.finishCalls)
@@ -240,63 +234,62 @@ func TestFinish(t *testing.T) {
 
 	t.Run("without ends_on keeps the stored date", func(t *testing.T) {
 		store := newStore(t)
-		r, err := NewService(store).Finish(context.Background(), admin, 4, nil)
-		if err != nil || r.Status != "already_read" || !sameDate(r.EndsOn, date(t, "2026-12-31")) {
-			t.Errorf("Finish = status %q, ends_on %v, err %v; want already_read, 2026-12-31", r.Status, r.EndsOn, err)
+		p, err := NewService(store).Finish(context.Background(), admin, 31, nil)
+		if err != nil || p.Status != "already_read" || !sameDate(p.EndsOn, date(t, "2026-12-31")) {
+			t.Errorf("Finish = status %q, ends_on %v, err %v; want already_read, 2026-12-31", p.Status, p.EndsOn, err)
+		}
+		if store.lastFinishBy != admin.UserID {
+			t.Errorf("store read the proposal for %d; want the caller %d", store.lastFinishBy, admin.UserID)
 		}
 	})
 
 	t.Run("with ends_on stores it", func(t *testing.T) {
 		store := newStore(t)
-		r, err := NewService(store).Finish(context.Background(), admin, 4, ptr("2026-12-20"))
-		if err != nil || r.Status != "already_read" || !sameDate(r.EndsOn, date(t, "2026-12-20")) {
-			t.Errorf("Finish = status %q, ends_on %v, err %v; want already_read, 2026-12-20", r.Status, r.EndsOn, err)
+		p, err := NewService(store).Finish(context.Background(), admin, 31, ptr("2026-12-20"))
+		if err != nil || p.Status != "already_read" || !sameDate(p.EndsOn, date(t, "2026-12-20")) {
+			t.Errorf("Finish = status %q, ends_on %v, err %v; want already_read, 2026-12-20", p.Status, p.EndsOn, err)
 		}
 	})
 
 	t.Run("ends before it starts changes nothing", func(t *testing.T) {
 		store := newStore(t)
-		_, err := NewService(store).Finish(context.Background(), admin, 4, ptr("2026-11-30"))
+		_, err := NewService(store).Finish(context.Background(), admin, 31, ptr("2026-11-30"))
 		var verr *ValidationError
 		if !errors.As(err, &verr) || verr.Message != "ends_on must not be before starts_on" {
 			t.Errorf("err = %v; want the date-range validation error", err)
 		}
-		if got := store.readings[4]; got.Status != "currently_reading" || !sameDate(got.EndsOn, date(t, "2026-12-31")) {
-			t.Errorf("reading changed to status %q, ends_on %v", got.Status, got.EndsOn)
+		if got := store.byID[31]; got.Status != "currently_reading" || !sameDate(got.EndsOn, date(t, "2026-12-31")) {
+			t.Errorf("proposal changed to status %q, ends_on %v", got.Status, got.EndsOn)
 		}
 	})
 
 	t.Run("finishing again changes nothing", func(t *testing.T) {
 		store := newStore(t)
 		svc := NewService(store)
-		if _, err := svc.Finish(context.Background(), admin, 4, ptr("2026-12-20")); err != nil {
+		if _, err := svc.Finish(context.Background(), admin, 31, ptr("2026-12-20")); err != nil {
 			t.Fatalf("first Finish: %v", err)
 		}
-		r, err := svc.Finish(context.Background(), admin, 4, ptr("2026-12-25"))
-		if err != nil || r.Status != "already_read" || !sameDate(r.EndsOn, date(t, "2026-12-20")) {
-			t.Errorf("second Finish = status %q, ends_on %v, err %v; want already_read, 2026-12-20", r.Status, r.EndsOn, err)
+		p, err := svc.Finish(context.Background(), admin, 31, ptr("2026-12-25"))
+		if err != nil || p.Status != "already_read" || !sameDate(p.EndsOn, date(t, "2026-12-20")) {
+			t.Errorf("second Finish = status %q, ends_on %v, err %v; want already_read, 2026-12-20", p.Status, p.EndsOn, err)
 		}
 	})
 
-	t.Run("unknown reading", func(t *testing.T) {
+	t.Run("not picked yet", func(t *testing.T) {
+		store := newStore(t)
+		store.byID[40] = Proposal{ID: 40, BookID: 9, ProposedBy: 3, Status: "reading_proposal"}
+		_, err := NewService(store).Finish(context.Background(), admin, 40, nil)
+		if !errors.Is(err, ErrNotPicked) {
+			t.Errorf("err = %v; want ErrNotPicked", err)
+		}
+	})
+
+	t.Run("unknown proposal", func(t *testing.T) {
 		_, err := NewService(newStore(t)).Finish(context.Background(), admin, 99, nil)
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("err = %v; want ErrNotFound", err)
 		}
 	})
-}
-
-func TestGet(t *testing.T) {
-	store := newFakeStore()
-	store.readings[4] = Reading{ID: 4, ProposalID: 31, BookID: 12, Status: "currently_reading"}
-	svc := NewService(store)
-
-	if r, err := svc.Get(context.Background(), 4); err != nil || r.ProposalID != 31 {
-		t.Errorf("Get(4) = proposal %d, err %v; want proposal 31", r.ProposalID, err)
-	}
-	if _, err := svc.Get(context.Background(), 99); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Get(99) err = %v; want ErrNotFound", err)
-	}
 }
 
 func TestCheckDateRange(t *testing.T) {

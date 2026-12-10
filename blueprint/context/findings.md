@@ -284,6 +284,13 @@ existing rows cannot make it fail. It has not been applied to the local
 Compose database yet (read-only check: `goose_db_version` at 4, `ratings`
 has only `ratings_pkey`), so `EXPLAIN` there still shows a seq scan on
 `ratings` for the count until the API is rebuilt.
+Re-examined 2026-12-10 by /audit independent (scope: current, Feature 25,
+target c4608d7): still open; P3 stands, list changed. Migration 00007 drops
+`club_readings`, so `club_readings.created_by` leaves the list, and adds
+`proposals.picked_by` (00007_fold_readings_into_proposals.sql:9), an
+audit-only FK to `users` with no index. No query filters by it, users are
+never hard-deleted, and the suggested fix already lets audit-only columns
+wait, so it joins the list rather than becoming a new finding.
 
 ### F-13 [P3] open - Proposal store database calls run without a deadline
 
@@ -458,7 +465,7 @@ proposal.go:81-82 and still says "unchanged (created false)".
 
 ### F-18 [P3] open - Reading store database calls run without a deadline
 
-**File:** internal/reading/store.go:38
+**File:** internal/proposal/reading_store.go:25 (was internal/reading/store.go:38)
 **Found:** 2026-11-27 by /audit independent (scope: current; lens: performance)
 **Why it matters:** coding-standards.md (Context) says every outbound database
 call has a timeout. The new `PgStore` runs `StartFromProposal` (store.go:38),
@@ -474,11 +481,18 @@ database.
 **Suggested fix:** Fix together with F-04, F-11 and F-13, preferably once in
 shared middleware or the server (a request-scoped `context.WithTimeout` with
 `defer cancel()`), so every store is covered. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-10 by /audit independent (scope: current,
+Feature 25, target c4608d7): still open; P3 stands. Feature 25 moved the code
+into `internal/proposal/reading_store.go` and deleted `internal/reading`.
+`StartFromProposal` (:25), `StartFromBook` (:54) and `Finish` (:129) still
+begin their transactions on the bare request context and hold the same
+`FOR UPDATE` row lock and `proposals_one_currently_reading` index entry until
+commit. `Get` is gone (`GET /v1/proposals/{id}` uses the proposal store, see
+F-13).
 
 ### F-19 [P3] open - Reading store's lock and race paths have no automated or independent evidence
 
-**File:** internal/reading/store.go:37
+**File:** internal/proposal/reading_store.go:25 (was internal/reading/store.go:37)
 **Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
 **Why it matters:** The feature's core rules live in SQL and `PgStore`: the
 row locks, the `23505` / `proposals_one_currently_reading` mapping to
@@ -502,7 +516,20 @@ Postgres for: two concurrent picks of different proposals (one `201`, one
 racing a pick (still `201` or `200`, never `500`). Until then, record any
 manual two-session psql run of those interleavings here. Current requirement
 lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-10 by /audit independent (scope: current,
+Feature 25, target c4608d7): still open; P3 stands. The transactions moved to
+`internal/proposal/reading_store.go` and are now one-table: a pick is one
+`UPDATE` of status plus picked fields (`PickProposal`), a direct add is one
+`INSERT` (`CreatePickedProposal`), and finish is one `UPDATE`
+(`FinishProposal`) after `GetProposalForUpdate`. By inspection the lock
+shape is unchanged (one proposal row locked before any write; every
+unique-violation path returns without another statement in the aborted
+transaction; `isReadingInProgress` still matches
+`proposals_one_currently_reading`, :181). The finish handler tests now run
+against a fake whose `Finish` re-implements the store's status switch and
+date check (reading_test.go:56-80), so `PgStore.Finish`'s own ordering is
+covered only by inspection. No concurrent interleaving was observed by
+anyone; see F-62 for the sequential evidence gap.
 
 ### F-20 [P3] open - openapi.yaml does not state that invalid JSON is answered before the admin check
 
@@ -525,22 +552,14 @@ example "A body that is not valid JSON is answered with `400` before the
 admin check; a non-admin with a well-formed request always gets `403`." Or
 correct the spec's Build evidence line. No behavior change. Current
 requirement lost: None.
-**Resolution:**
-
-### F-21 [P3] open - Finish route's missing-identity branch has no handler test
-
-**File:** internal/reading/handler.go:85
-**Found:** 2026-11-27 by /audit (scope: current; lens: tests)
-**Why it matters:** `start` and `finish` each answer `500 internal` when the
-auth middleware set no identity. `TestStartRouteWithoutIdentity`
-(handler_test.go:129) covers `start` only. If the `finish` guard were removed
-or reordered, the service would receive a zero `Identity` and answer `403`,
-and no test would notice. The branch is unreachable while `RequireAuth` works,
-so this is a small coverage gap, the same class as F-08.
-**Suggested fix:** Add one case that serves
-`PUT /v1/readings/4/finished` through the existing `passThrough` middleware
-and expects `500` with code `internal`. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-10 by /audit independent (scope: current,
+Feature 25, target c4608d7): still open, narrower; P3 stands. The finish
+route is now `PUT /v1/proposals/{id}/finished`, and its description
+(openapi.yaml:729-739) now says a non-positive-integer path id is `404`
+"checked before the admin check". Neither `startReading` (openapi.yaml:661)
+nor `finishReading` says that invalid JSON is answered with `400` before the
+admin check; the handlers still decode first (internal/proposal/handler.go:118
+and :151).
 
 ### F-22 [P3] open - Proposal fake store comment still says Feature 7 is in the future
 
@@ -557,6 +576,11 @@ finishing a reading does". Current requirement lost: None.
 Feature 18, target f62eb6d): still open; P3 stands. Feature 18 edited this
 file (the fake's `memberName`) but not the comment, now at
 proposal_test.go:57.
+Re-examined 2026-12-10 by /audit independent (scope: current, Feature 25,
+target c4608d7): still open; P3 stands. Feature 25 edited this file (the
+fake's start/finish fields) and moved picking and finishing into this same
+package (`reading_store.go`), but the comment, now at proposal_test.go:66,
+still says "as Feature 7 will".
 
 ### F-26 [P2] open - The attendance transactions that award and reverse XP have never been executed against a database
 
@@ -1586,3 +1610,39 @@ and left the example inconsistent with them.
 **Suggested fix:** Change the example to `+10` / `-10`. Current requirement
 lost: None.
 **Resolution:**
+
+### F-62 [P3] open - Migration 00007 and the moved start/finish store paths have never run through goose or HTTP, though step 3 is checked
+
+**File:** internal/database/migrations/00007_fold_readings_into_proposals.sql:7
+**Found:** 2026-12-10 by /audit independent (scope: current; lens: tests)
+**Why it matters:** Step 3's done-when asks for `docker compose up --build`,
+the migration applying at startup, and curl calls for start (by
+`proposal_id` and by `book_id`), get, finish, finish again, and the library
+(current-feature.md:111-129). The step is checked and the spec is
+`verified`, but its own Result says the HTTP calls "were **not** run". The
+local Compose database still reports `goose_db_version` 5 with
+`club_readings` present, so goose has applied neither 00006 (F-56) nor 00007.
+The migration runs before the server listens, so a failure stops startup.
+The Go side of `PgStore.StartFromProposal`, `StartFromBook` and `Finish`
+(internal/proposal/reading_store.go:25, :54, :129), and the new picked-field
+scans in `toProposal` and the library's `toEntry`, have no automated test
+(the unit tests use fakes) and no recorded HTTP run. Independent partial
+evidence from this review, inside one `begin ... rollback` on that database
+(state confirmed unchanged afterwards: version 5, `club_readings` present):
+00006 Up and 00007 Up applied, the three existing readings' pickers and
+dates were copied onto proposals 5, 6 and 7, `proposals_id_book_id_key` was
+dropped; `PickProposal`, `CreatePickedProposal`, `FinishProposal` (null
+`ends_on` keeps the date) and the library select returned the expected rows;
+a second pick and a direct add during a reading failed on
+`proposals_one_currently_reading`; both new checks rejected bad rows; 00007
+Down restored `club_readings` (5 rows) and the unique constraint, and Up ran
+again. `sqlc diff` reports the generated code matches the queries. By
+inspection no defect was found. Not observed: goose's own run and version
+bookkeeping, the server starting on the migrated schema, and any request
+through the real store.
+**Suggested fix:** No code change. Before `/complete`, run step 3's live part
+as written (or the Try-it-now path), record the statuses and shapes in the
+spec, then close this together with F-56. Or uncheck the live part of step 3
+as the step itself instructs when it cannot run. Current requirement lost:
+None.
+**Resolution:** Re-examined 2026-12-10 by /audit (scope: current; all lenses): still open. Working tree code still equals `c4608d7`; local database still at goose version 5; no server run or HTTP request recorded since.

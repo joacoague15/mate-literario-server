@@ -46,17 +46,6 @@ sql:
             go_type: time.Time
   - engine: postgresql
     schema: internal/database/migrations
-    queries: internal/reading/queries.sql
-    gen:
-      go:
-        package: readingdb
-        out: internal/reading/readingdb
-        sql_package: pgx/v5
-        overrides:
-          - db_type: timestamptz
-            go_type: time.Time
-  - engine: postgresql
-    schema: internal/database/migrations
     queries: internal/library/queries.sql
     gen:
       go:

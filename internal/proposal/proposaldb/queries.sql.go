@@ -12,11 +12,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bookExists = `-- name: BookExists :one
+select exists (select 1 from books where id = $1)
+`
+
+func (q *Queries) BookExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, bookExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const createPickedProposal = `-- name: CreatePickedProposal :one
+insert into proposals (book_id, proposed_by, status, picked_by, picked_at, starts_on, ends_on)
+values ($1, $2, 'currently_reading',
+        $2, now(), $3, $4)
+returning id
+`
+
+type CreatePickedProposalParams struct {
+	BookID   int64
+	AdminID  int64
+	StartsOn pgtype.Date
+	EndsOn   pgtype.Date
+}
+
+// The proposal an admin's direct add needs: already picked, with the admin
+// as proposer and picker. It fails on proposals_one_currently_reading when
+// another reading is in progress.
+func (q *Queries) CreatePickedProposal(ctx context.Context, arg CreatePickedProposalParams) (int64, error) {
+	row := q.db.QueryRow(ctx, createPickedProposal,
+		arg.BookID,
+		arg.AdminID,
+		arg.StartsOn,
+		arg.EndsOn,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createProposalIfAbsent = `-- name: CreateProposalIfAbsent :one
 insert into proposals (book_id, proposed_by, pitch)
 values ($1, $2, $3)
 on conflict (book_id) where status = 'reading_proposal' do nothing
-returning id, book_id, proposed_by, status, pitch, created_at
+returning id
 `
 
 type CreateProposalIfAbsentParams struct {
@@ -27,18 +67,11 @@ type CreateProposalIfAbsentParams struct {
 
 // Returns no row when proposals_one_open_per_book already holds an open
 // proposal for this book. A missing book still fails with a foreign-key error.
-func (q *Queries) CreateProposalIfAbsent(ctx context.Context, arg CreateProposalIfAbsentParams) (Proposal, error) {
+func (q *Queries) CreateProposalIfAbsent(ctx context.Context, arg CreateProposalIfAbsentParams) (int64, error) {
 	row := q.db.QueryRow(ctx, createProposalIfAbsent, arg.BookID, arg.ProposedBy, arg.Pitch)
-	var i Proposal
-	err := row.Scan(
-		&i.ID,
-		&i.BookID,
-		&i.ProposedBy,
-		&i.Status,
-		&i.Pitch,
-		&i.CreatedAt,
-	)
-	return i, err
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const deleteVote = `-- name: DeleteVote :exec
@@ -57,8 +90,45 @@ func (q *Queries) DeleteVote(ctx context.Context, arg DeleteVoteParams) error {
 	return err
 }
 
+const finishProposal = `-- name: FinishProposal :exec
+update proposals
+set status  = 'already_read',
+    ends_on = coalesce($1::date, ends_on)
+where id = $2
+`
+
+type FinishProposalParams struct {
+	EndsOn pgtype.Date
+	ID     int64
+}
+
+// A null ends_on keeps the stored date.
+func (q *Queries) FinishProposal(ctx context.Context, arg FinishProposalParams) error {
+	_, err := q.db.Exec(ctx, finishProposal, arg.EndsOn, arg.ID)
+	return err
+}
+
+const getCurrentReading = `-- name: GetCurrentReading :one
+select id, book_id
+from proposals
+where status = 'currently_reading'
+`
+
+type GetCurrentReadingRow struct {
+	ID     int64
+	BookID int64
+}
+
+// proposals_one_currently_reading allows at most one such row.
+func (q *Queries) GetCurrentReading(ctx context.Context) (GetCurrentReadingRow, error) {
+	row := q.db.QueryRow(ctx, getCurrentReading)
+	var i GetCurrentReadingRow
+	err := row.Scan(&i.ID, &i.BookID)
+	return i, err
+}
+
 const getOpenProposalForBook = `-- name: GetOpenProposalForBook :one
-select id, book_id, proposed_by, status, pitch, created_at
+select id
 from proposals
 where book_id = $1
   and status = 'reading_proposal'
@@ -67,16 +137,53 @@ for share
 
 // FOR SHARE holds the row until commit, so its status cannot change between
 // this lookup and the caller's vote.
-func (q *Queries) GetOpenProposalForBook(ctx context.Context, bookID int64) (Proposal, error) {
+func (q *Queries) GetOpenProposalForBook(ctx context.Context, bookID int64) (int64, error) {
 	row := q.db.QueryRow(ctx, getOpenProposalForBook, bookID)
-	var i Proposal
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getOpenProposalIDForBookForUpdate = `-- name: GetOpenProposalIDForBookForUpdate :one
+select id
+from proposals
+where book_id = $1
+  and status = 'reading_proposal'
+for update
+`
+
+func (q *Queries) GetOpenProposalIDForBookForUpdate(ctx context.Context, bookID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getOpenProposalIDForBookForUpdate, bookID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getProposalForUpdate = `-- name: GetProposalForUpdate :one
+select id, book_id, status, starts_on
+from proposals
+where id = $1
+for update
+`
+
+type GetProposalForUpdateRow struct {
+	ID       int64
+	BookID   int64
+	Status   ProposalStatus
+	StartsOn pgtype.Date
+}
+
+// FOR UPDATE waits for in-flight votes (FOR SHARE) and blocks new ones until
+// commit, so no vote lands after the status changes. It also makes two
+// finishes of the same proposal run one after the other.
+func (q *Queries) GetProposalForUpdate(ctx context.Context, id int64) (GetProposalForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getProposalForUpdate, id)
+	var i GetProposalForUpdateRow
 	err := row.Scan(
 		&i.ID,
 		&i.BookID,
-		&i.ProposedBy,
 		&i.Status,
-		&i.Pitch,
-		&i.CreatedAt,
+		&i.StartsOn,
 	)
 	return i, err
 }
@@ -100,6 +207,7 @@ func (q *Queries) GetProposalStatusForShare(ctx context.Context, id int64) (Prop
 const getProposalWithVotes = `-- name: GetProposalWithVotes :one
 select p.id, p.book_id, p.proposed_by, pu.display_name as proposed_by_name,
        p.status, p.pitch, p.created_at,
+       p.picked_by, p.picked_at, p.starts_on, p.ends_on,
        (select count(*)
         from votes v
         join users u on u.id = v.user_id and u.deleted_at is null
@@ -126,6 +234,10 @@ type GetProposalWithVotesRow struct {
 	Status         ProposalStatus
 	Pitch          pgtype.Text
 	CreatedAt      time.Time
+	PickedBy       pgtype.Int8
+	PickedAt       pgtype.Timestamptz
+	StartsOn       pgtype.Date
+	EndsOn         pgtype.Date
 	VoteCount      int64
 	Voted          bool
 }
@@ -145,6 +257,10 @@ func (q *Queries) GetProposalWithVotes(ctx context.Context, arg GetProposalWithV
 		&i.Status,
 		&i.Pitch,
 		&i.CreatedAt,
+		&i.PickedBy,
+		&i.PickedAt,
+		&i.StartsOn,
+		&i.EndsOn,
 		&i.VoteCount,
 		&i.Voted,
 	)
@@ -164,5 +280,34 @@ type InsertVoteParams struct {
 
 func (q *Queries) InsertVote(ctx context.Context, arg InsertVoteParams) error {
 	_, err := q.db.Exec(ctx, insertVote, arg.ProposalID, arg.UserID)
+	return err
+}
+
+const pickProposal = `-- name: PickProposal :exec
+update proposals
+set status    = 'currently_reading',
+    picked_by = $1::bigint,
+    picked_at = now(),
+    starts_on = $2,
+    ends_on   = $3
+where id = $4
+`
+
+type PickProposalParams struct {
+	PickedBy int64
+	StartsOn pgtype.Date
+	EndsOn   pgtype.Date
+	ID       int64
+}
+
+// The status change and the picked fields are one update. It fails on
+// proposals_one_currently_reading when another reading is in progress.
+func (q *Queries) PickProposal(ctx context.Context, arg PickProposalParams) error {
+	_, err := q.db.Exec(ctx, pickProposal,
+		arg.PickedBy,
+		arg.StartsOn,
+		arg.EndsOn,
+		arg.ID,
+	)
 	return err
 }

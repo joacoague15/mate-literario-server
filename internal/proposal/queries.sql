@@ -4,12 +4,12 @@
 insert into proposals (book_id, proposed_by, pitch)
 values (sqlc.arg(book_id), sqlc.arg(proposed_by), sqlc.narg(pitch))
 on conflict (book_id) where status = 'reading_proposal' do nothing
-returning id, book_id, proposed_by, status, pitch, created_at;
+returning id;
 
 -- name: GetOpenProposalForBook :one
 -- FOR SHARE holds the row until commit, so its status cannot change between
 -- this lookup and the caller's vote.
-select id, book_id, proposed_by, status, pitch, created_at
+select id
 from proposals
 where book_id = $1
   and status = 'reading_proposal'
@@ -22,6 +22,7 @@ for share;
 -- proposals keep their name.
 select p.id, p.book_id, p.proposed_by, pu.display_name as proposed_by_name,
        p.status, p.pitch, p.created_at,
+       p.picked_by, p.picked_at, p.starts_on, p.ends_on,
        (select count(*)
         from votes v
         join users u on u.id = v.user_id and u.deleted_at is null
@@ -51,3 +52,55 @@ on conflict (proposal_id, user_id) do nothing;
 delete from votes
 where proposal_id = $1
   and user_id = $2;
+
+-- name: GetProposalForUpdate :one
+-- FOR UPDATE waits for in-flight votes (FOR SHARE) and blocks new ones until
+-- commit, so no vote lands after the status changes. It also makes two
+-- finishes of the same proposal run one after the other.
+select id, book_id, status, starts_on
+from proposals
+where id = $1
+for update;
+
+-- name: GetCurrentReading :one
+-- proposals_one_currently_reading allows at most one such row.
+select id, book_id
+from proposals
+where status = 'currently_reading';
+
+-- name: GetOpenProposalIDForBookForUpdate :one
+select id
+from proposals
+where book_id = $1
+  and status = 'reading_proposal'
+for update;
+
+-- name: BookExists :one
+select exists (select 1 from books where id = $1);
+
+-- name: PickProposal :exec
+-- The status change and the picked fields are one update. It fails on
+-- proposals_one_currently_reading when another reading is in progress.
+update proposals
+set status    = 'currently_reading',
+    picked_by = sqlc.arg(picked_by)::bigint,
+    picked_at = now(),
+    starts_on = sqlc.narg(starts_on),
+    ends_on   = sqlc.narg(ends_on)
+where id = sqlc.arg(id);
+
+-- name: CreatePickedProposal :one
+-- The proposal an admin's direct add needs: already picked, with the admin
+-- as proposer and picker. It fails on proposals_one_currently_reading when
+-- another reading is in progress.
+insert into proposals (book_id, proposed_by, status, picked_by, picked_at, starts_on, ends_on)
+values (sqlc.arg(book_id), sqlc.arg(admin_id), 'currently_reading',
+        sqlc.arg(admin_id), now(), sqlc.narg(starts_on), sqlc.narg(ends_on))
+returning id;
+
+-- name: FinishProposal :exec
+-- A null ends_on keeps the stored date.
+update proposals
+set status  = 'already_read',
+    ends_on = coalesce(sqlc.narg(ends_on)::date, ends_on)
+where id = sqlc.arg(id);

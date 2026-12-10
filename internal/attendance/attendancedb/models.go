@@ -82,16 +82,6 @@ type BookFile struct {
 	CreatedAt   time.Time
 }
 
-type ClubReading struct {
-	ID         int64
-	ProposalID int64
-	BookID     int64
-	StartsOn   pgtype.Date
-	EndsOn     pgtype.Date
-	CreatedBy  int64
-	CreatedAt  time.Time
-}
-
 type Comment struct {
 	ID        int64
 	BookID    int64
@@ -109,6 +99,10 @@ type Proposal struct {
 	Status     ProposalStatus
 	Pitch      pgtype.Text
 	CreatedAt  time.Time
+	PickedBy   pgtype.Int8
+	PickedAt   pgtype.Timestamptz
+	StartsOn   pgtype.Date
+	EndsOn     pgtype.Date
 }
 
 type ProposalVoteCount struct {

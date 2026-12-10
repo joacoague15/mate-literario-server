@@ -50,15 +50,20 @@ func get(mux *http.ServeMux, path string) *httptest.ResponseRecorder {
 func TestListRouteBody(t *testing.T) {
 	pitch := "Read it in any order."
 	startsOn := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	pickedBy := int64(1)
+	// A non-UTC zone checks that picked_at is written in UTC.
+	pickedAt := time.Date(2026, 11, 27, 15, 0, 0, 0, time.FixedZone("ART", -3*60*60))
 	// A non-UTC zone checks that timestamps are written in UTC.
 	bookTime := time.Date(2026, 11, 26, 15, 0, 0, 0, time.FixedZone("ART", -3*60*60))
 	// The first book has a cover and the second has none.
 	cover := "https://covers.example.com/rayuela.jpg"
 	store := &fakeStore{entries: []Entry{
 		{
-			Book:     Book{ID: 12, Title: "Rayuela", Author: "Julio Cortázar", CreatedBy: 3, CreatedAt: bookTime, CoverURL: &cover},
-			Proposal: Proposal{ID: 5, ProposedBy: 3, ProposedByName: "Ana", Status: StatusCurrentlyReading, CreatedAt: time.Date(2026, 11, 26, 19, 0, 0, 0, time.UTC), VoteCount: 4, Voted: true},
-			Reading:  &Reading{ID: 2, StartsOn: &startsOn, CreatedBy: 1, CreatedAt: time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)},
+			Book: Book{ID: 12, Title: "Rayuela", Author: "Julio Cortázar", CreatedBy: 3, CreatedAt: bookTime, CoverURL: &cover},
+			Proposal: Proposal{
+				ID: 5, ProposedBy: 3, ProposedByName: "Ana", Status: StatusCurrentlyReading, CreatedAt: time.Date(2026, 11, 26, 19, 0, 0, 0, time.UTC), VoteCount: 4, Voted: true,
+				PickedBy: &pickedBy, PickedAt: &pickedAt, StartsOn: &startsOn,
+			},
 		},
 		{
 			Book:     Book{ID: 8, Title: "Ficciones", Author: "Borges", CreatedBy: 4, CreatedAt: time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)},
@@ -74,11 +79,11 @@ func TestListRouteBody(t *testing.T) {
 	}
 	want := `{"entries":[` +
 		`{"book":{"id":"12","title":"Rayuela","author":"Julio Cortázar","cover_url":"https://covers.example.com/rayuela.jpg","created_by":"3","created_at":"2026-11-26T18:00:00Z"},` +
-		`"proposal":{"id":"5","book_id":"12","proposed_by":"3","proposed_by_display_name":"Ana","status":"currently_reading","pitch":null,"created_at":"2026-11-26T19:00:00Z","vote_count":4,"voted":true},` +
-		`"reading":{"id":"2","proposal_id":"5","book_id":"12","status":"currently_reading","starts_on":"2026-12-01","ends_on":null,"created_by":"1","created_at":"2026-11-27T18:00:00Z"}},` +
+		`"proposal":{"id":"5","book_id":"12","proposed_by":"3","proposed_by_display_name":"Ana","status":"currently_reading","pitch":null,"created_at":"2026-11-26T19:00:00Z","vote_count":4,"voted":true,` +
+		`"picked_by":"1","picked_at":"2026-11-27T18:00:00Z","starts_on":"2026-12-01","ends_on":null}},` +
 		`{"book":{"id":"8","title":"Ficciones","author":"Borges","cover_url":null,"created_by":"4","created_at":"2026-11-20T10:00:00Z"},` +
-		`"proposal":{"id":"4","book_id":"8","proposed_by":"4","proposed_by_display_name":"Beto","status":"reading_proposal","pitch":"Read it in any order.","created_at":"2026-11-21T10:00:00Z","vote_count":0,"voted":false},` +
-		`"reading":null}` +
+		`"proposal":{"id":"4","book_id":"8","proposed_by":"4","proposed_by_display_name":"Beto","status":"reading_proposal","pitch":"Read it in any order.","created_at":"2026-11-21T10:00:00Z","vote_count":0,"voted":false,` +
+		`"picked_by":null,"picked_at":null,"starts_on":null,"ends_on":null}}` +
 		`],"next_cursor":null}`
 	if got := strings.TrimSpace(w.Body.String()); got != want {
 		t.Errorf("body =\n%s\nwant\n%s", got, want)

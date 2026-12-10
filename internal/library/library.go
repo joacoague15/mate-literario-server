@@ -1,6 +1,6 @@
 // Package library lists the club's books by status: proposed, currently
-// reading, or already read. It is read-only; proposing, voting, and readings
-// live in their own packages.
+// reading, or already read. It is read-only; proposing, voting, and starting
+// or finishing a reading live in the proposal package.
 package library
 
 import (
@@ -52,22 +52,17 @@ type Proposal struct {
 	CreatedAt      time.Time
 	VoteCount      int64 // votes from members who are not removed
 	Voted          bool  // whether the caller has voted
+	// The picked fields are nil while the proposal is reading_proposal.
+	PickedBy *int64     // the admin who started the reading
+	PickedAt *time.Time // when it was picked
+	StartsOn *time.Time // a date at UTC midnight; nil when unset
+	EndsOn   *time.Time // a date at UTC midnight; nil when unset
 }
 
-// Reading is the club reading that came from an entry's proposal.
-type Reading struct {
-	ID        int64
-	StartsOn  *time.Time // a date at UTC midnight; nil when unset
-	EndsOn    *time.Time // a date at UTC midnight; nil when unset
-	CreatedBy int64
-	CreatedAt time.Time
-}
-
-// Entry is one proposal in the library, with its book and its reading.
+// Entry is one proposal in the library, with its book.
 type Entry struct {
 	Book     Book
 	Proposal Proposal
-	Reading  *Reading // nil when the proposal has no reading (reading_proposal)
 }
 
 // Page is one page of entries. NextCursor is empty on the last page.

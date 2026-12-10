@@ -51,11 +51,11 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 
 	qtx := s.q.WithTx(tx)
 	var (
-		row     proposaldb.Proposal
-		created bool
+		proposalID int64
+		created    bool
 	)
 	for attempt := 1; ; attempt++ {
-		row, err = qtx.CreateProposalIfAbsent(ctx, proposaldb.CreateProposalIfAbsentParams{
+		proposalID, err = qtx.CreateProposalIfAbsent(ctx, proposaldb.CreateProposalIfAbsentParams{
 			BookID:     bookID,
 			ProposedBy: proposedBy,
 			Pitch:      toText(pitch),
@@ -68,7 +68,7 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 		// stays reading_proposal while the caller's vote is added below.
 		existing, lookupErr := qtx.GetOpenProposalForBook(ctx, bookID)
 		if lookupErr == nil {
-			row = existing
+			proposalID = existing
 			break
 		}
 		// No rows here means an admin picked the open proposal between the two
@@ -83,7 +83,7 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 			UserID:     proposedBy,
 			RuleKey:    xp.RuleProposalCreated,
 			SourceType: xp.SourceProposal,
-			SourceID:   row.ID,
+			SourceID:   proposalID,
 			Points:     xp.ProposalCreatedPoints,
 		})
 		if err != nil {
@@ -92,20 +92,20 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 		if !awarded {
 			// Proposal ids are never reused, so a brand-new proposal cannot
 			// already hold an award; reaching this is a bug.
-			return Proposal{}, false, fmt.Errorf("award proposal xp: proposal %d already awarded", row.ID)
+			return Proposal{}, false, fmt.Errorf("award proposal xp: proposal %d already awarded", proposalID)
 		}
 	case isBookFKViolation(err):
 		return Proposal{}, false, ErrBookNotFound
 	case errors.Is(err, pgx.ErrNoRows):
-		// The loop found the book's existing open proposal; row holds it.
+		// The loop found the book's existing open proposal; proposalID holds it.
 	default:
 		return Proposal{}, false, fmt.Errorf("insert proposal: %w", err)
 	}
 
-	if err := qtx.InsertVote(ctx, proposaldb.InsertVoteParams{ProposalID: row.ID, UserID: proposedBy}); err != nil {
+	if err := qtx.InsertVote(ctx, proposaldb.InsertVoteParams{ProposalID: proposalID, UserID: proposedBy}); err != nil {
 		return Proposal{}, false, fmt.Errorf("insert vote: %w", err)
 	}
-	p, err := qtx.GetProposalWithVotes(ctx, proposaldb.GetProposalWithVotesParams{ID: row.ID, CallerID: proposedBy})
+	p, err := qtx.GetProposalWithVotes(ctx, proposaldb.GetProposalWithVotesParams{ID: proposalID, CallerID: proposedBy})
 	if err != nil {
 		return Proposal{}, false, fmt.Errorf("select proposal votes: %w", err)
 	}
@@ -207,5 +207,15 @@ func toProposal(r proposaldb.GetProposalWithVotesRow) Proposal {
 		pitch := r.Pitch.String
 		p.Pitch = &pitch
 	}
+	if r.PickedBy.Valid {
+		pickedBy := r.PickedBy.Int64
+		p.PickedBy = &pickedBy
+	}
+	if r.PickedAt.Valid {
+		pickedAt := r.PickedAt.Time
+		p.PickedAt = &pickedAt
+	}
+	p.StartsOn = fromDate(r.StartsOn)
+	p.EndsOn = fromDate(r.EndsOn)
 	return p
 }

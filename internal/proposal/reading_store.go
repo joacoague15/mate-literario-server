@@ -160,6 +160,36 @@ func (s *PgStore) Finish(ctx context.Context, id, callerID int64, endsOn *time.T
 	return commitProposal(ctx, tx, qtx, id, callerID)
 }
 
+// SetDates edits a picked proposal's dates. The row is locked first, so the
+// status and the stored dates it checks cannot change before the write.
+func (s *PgStore) SetDates(ctx context.Context, id, callerID int64, startsOn, endsOn Edit[time.Time]) (Proposal, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Proposal{}, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := s.q.WithTx(tx)
+	locked, err := qtx.GetProposalForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Proposal{}, ErrNotFound
+	}
+	if err != nil {
+		return Proposal{}, fmt.Errorf("select proposal: %w", err)
+	}
+	if locked.Status == proposaldb.ProposalStatusReadingProposal {
+		return Proposal{}, ErrNotPicked
+	}
+	start, end, err := editDates(fromDate(locked.StartsOn), fromDate(locked.EndsOn), startsOn, endsOn)
+	if err != nil {
+		return Proposal{}, err
+	}
+	if err := qtx.SetProposalDates(ctx, proposaldb.SetProposalDatesParams{ID: id, StartsOn: toDate(start), EndsOn: toDate(end)}); err != nil {
+		return Proposal{}, fmt.Errorf("update proposal dates: %w", err)
+	}
+	return commitProposal(ctx, tx, qtx, id, callerID)
+}
+
 // commitProposal reads the written proposal back for callerID and commits.
 func commitProposal(ctx context.Context, tx pgx.Tx, qtx *proposaldb.Queries, id, callerID int64) (Proposal, error) {
 	p, err := getProposal(ctx, qtx, id, callerID)

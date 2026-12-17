@@ -198,7 +198,7 @@ func (q *Queries) GetOpenProposalIDForBookForUpdate(ctx context.Context, bookID 
 }
 
 const getProposalForUpdate = `-- name: GetProposalForUpdate :one
-select id, book_id, proposed_by, status, starts_on
+select id, book_id, proposed_by, status, starts_on, ends_on
 from proposals
 where id = $1
 for update
@@ -210,6 +210,7 @@ type GetProposalForUpdateRow struct {
 	ProposedBy int64
 	Status     ProposalStatus
 	StartsOn   pgtype.Date
+	EndsOn     pgtype.Date
 }
 
 // FOR UPDATE waits for in-flight votes (FOR SHARE) and blocks new ones until
@@ -224,6 +225,7 @@ func (q *Queries) GetProposalForUpdate(ctx context.Context, id int64) (GetPropos
 		&i.ProposedBy,
 		&i.Status,
 		&i.StartsOn,
+		&i.EndsOn,
 	)
 	return i, err
 }
@@ -364,5 +366,25 @@ func (q *Queries) PickProposal(ctx context.Context, arg PickProposalParams) erro
 		arg.EndsOn,
 		arg.ID,
 	)
+	return err
+}
+
+const setProposalDates = `-- name: SetProposalDates :exec
+update proposals
+set starts_on = $1,
+    ends_on   = $2
+where id = $3
+`
+
+type SetProposalDatesParams struct {
+	StartsOn pgtype.Date
+	EndsOn   pgtype.Date
+	ID       int64
+}
+
+// The caller has locked the row and checked it is picked. A null date clears
+// the stored one.
+func (q *Queries) SetProposalDates(ctx context.Context, arg SetProposalDatesParams) error {
+	_, err := q.db.Exec(ctx, setProposalDates, arg.StartsOn, arg.EndsOn, arg.ID)
 	return err
 }

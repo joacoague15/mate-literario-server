@@ -1,5 +1,5 @@
-// Package book holds the club's catalog: adding books and reading a book's
-// details.
+// Package book holds the club's catalog: adding books, reading a book's
+// details, and an admin's edits to its title, author, and cover.
 package book
 
 import (
@@ -28,6 +28,9 @@ var (
 	ErrNotFound = errors.New("book not found")
 	// ErrForbidden means the caller is authenticated but is not an admin.
 	ErrForbidden = errors.New("admin access required")
+	// ErrDuplicate is returned when an edit would give a book the title and
+	// author of another one.
+	ErrDuplicate = errors.New("another book already has this title and author")
 )
 
 // ValidationError reports a request field that breaks an input rule.
@@ -57,6 +60,11 @@ type Store interface {
 	FindOrCreate(ctx context.Context, title, author string, createdBy int64) (b Book, created bool, err error)
 	// Get returns ErrNotFound for an unknown id.
 	Get(ctx context.Context, id int64) (Book, error)
+	// Update changes the title and author that are not nil and returns the
+	// book. It returns ErrNotFound for an unknown id, or ErrDuplicate when
+	// another book has the resulting title and author, compared as in
+	// FindOrCreate.
+	Update(ctx context.Context, id int64, title, author *string) (Book, error)
 	// SetCover stores coverURL on the book, or removes the cover when it is
 	// nil, and returns the book. It returns ErrNotFound for an unknown id.
 	SetCover(ctx context.Context, id int64, coverURL *string) (Book, error)
@@ -95,6 +103,30 @@ func (s *Service) Get(ctx context.Context, id int64) (Book, error) {
 	b, err := s.store.Get(ctx, id)
 	if err != nil {
 		return Book{}, fmt.Errorf("get book: %w", err)
+	}
+	return b, nil
+}
+
+// Update changes the book's title, author, or both; nil keeps the stored
+// value. Only admins may call it.
+func (s *Service) Update(ctx context.Context, caller account.Identity, id int64, title, author *string) (Book, error) {
+	if !caller.IsAdmin {
+		return Book{}, ErrForbidden
+	}
+	if title == nil && author == nil {
+		return Book{}, &ValidationError{Field: "title", Message: "send title, author, or both"}
+	}
+	title, err := validateOptionalField("title", title)
+	if err != nil {
+		return Book{}, err
+	}
+	author, err = validateOptionalField("author", author)
+	if err != nil {
+		return Book{}, err
+	}
+	b, err := s.store.Update(ctx, id, title, author)
+	if err != nil {
+		return Book{}, fmt.Errorf("update book: %w", err)
 	}
 	return b, nil
 }
@@ -149,13 +181,25 @@ func validateCoverURL(value string) (string, error) {
 	return value, nil
 }
 
+// validateOptionalField is validateField for a field that may be nil.
+func validateOptionalField(field string, value *string) (*string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	v, err := validateField(field, *value)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
 // validateField returns value trimmed, or a ValidationError naming field.
 func validateField(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if n := utf8.RuneCountInString(value); n < 1 || n > maxFieldRunes {
 		return "", &ValidationError{Field: field, Message: field + " must be 1 to 200 characters"}
 	}
-	// Postgres text cannot hold a NUL byte; the insert would fail with a 500.
+	// Postgres text cannot hold a NUL byte; the write would fail with a 500.
 	if strings.ContainsRune(value, 0) {
 		return "", &ValidationError{Field: field, Message: field + " must not contain NUL characters"}
 	}

@@ -2,6 +2,7 @@ package proposal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -33,6 +34,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("PUT /v1/proposals/{id}/vote", h.requireAuth(http.HandlerFunc(h.vote)))
 	mux.Handle("DELETE /v1/proposals/{id}/vote", h.requireAuth(http.HandlerFunc(h.unvote)))
 	mux.Handle("POST /v1/readings", h.requireAuth(http.HandlerFunc(h.startReading)))
+	mux.Handle("PUT /v1/proposals/{id}/dates", h.requireAuth(http.HandlerFunc(h.setDates)))
 	mux.Handle("PUT /v1/proposals/{id}/finished", h.requireAuth(http.HandlerFunc(h.finishReading)))
 }
 
@@ -49,6 +51,21 @@ type startRequest struct {
 
 type finishRequest struct {
 	EndsOn *string `json:"ends_on"`
+}
+
+type datesRequest struct {
+	StartsOn dateField `json:"starts_on"`
+	EndsOn   dateField `json:"ends_on"`
+}
+
+// dateField is a date that can be left out, null, or a string. A *string
+// cannot tell the first two apart.
+type dateField Edit[string]
+
+// UnmarshalJSON runs only when the field is in the body, null included.
+func (f *dateField) UnmarshalJSON(b []byte) error {
+	f.Sent = true
+	return json.Unmarshal(b, &f.Value)
 }
 
 type proposalResponse struct {
@@ -173,6 +190,30 @@ func (h *Handler) finishReading(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.svc.Finish(r.Context(), caller, id, req.EndsOn)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, toProposalResponse(p))
+}
+
+func (h *Handler) setDates(w http.ResponseWriter, r *http.Request) {
+	caller, ok := account.IdentityFrom(r.Context())
+	if !ok {
+		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		writeNotFound(w, ErrNotFound)
+		return
+	}
+	var req datesRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		api.WriteInvalidJSON(w)
+		return
+	}
+	p, err := h.svc.SetDates(r.Context(), caller, id, Edit[string](req.StartsOn), Edit[string](req.EndsOn))
 	if err != nil {
 		h.writeServiceError(w, err)
 		return

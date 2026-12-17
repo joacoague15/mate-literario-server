@@ -31,6 +31,8 @@ type fakeStore struct {
 	proposalCalls, bookCalls, finishCalls   int
 	lastSourceID, lastAdminID, lastFinishBy int64
 	lastStartsOn, lastEndsOn                *time.Time
+
+	datesCalls int
 }
 
 func newFakeStore(bookIDs ...int64) *fakeStore {

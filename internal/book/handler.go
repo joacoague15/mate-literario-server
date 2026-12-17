@@ -28,6 +28,7 @@ func NewHandler(svc *Service, logger *slog.Logger, requireAuth func(http.Handler
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/books", h.requireAuth(http.HandlerFunc(h.create)))
 	mux.Handle("GET /v1/books/{id}", h.requireAuth(http.HandlerFunc(h.get)))
+	mux.Handle("PUT /v1/books/{id}", h.requireAuth(http.HandlerFunc(h.update)))
 	mux.Handle("PUT /v1/books/{id}/cover", h.requireAuth(http.HandlerFunc(h.setCover)))
 	mux.Handle("DELETE /v1/books/{id}/cover", h.requireAuth(http.HandlerFunc(h.removeCover)))
 }
@@ -35,6 +36,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 type createRequest struct {
 	Title  string `json:"title"`
 	Author string `json:"author"`
+}
+
+// updateRequest fields that are missing or null keep their stored value.
+type updateRequest struct {
+	Title  *string `json:"title"`
+	Author *string `json:"author"`
 }
 
 type setCoverRequest struct {
@@ -91,8 +98,26 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, toBookResponse(b))
 }
 
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
+	caller, bookID, ok := h.adminBook(w, r)
+	if !ok {
+		return
+	}
+	var req updateRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		api.WriteInvalidJSON(w)
+		return
+	}
+	b, err := h.svc.Update(r.Context(), caller, bookID, req.Title, req.Author)
+	if err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, toBookResponse(b))
+}
+
 func (h *Handler) setCover(w http.ResponseWriter, r *http.Request) {
-	caller, bookID, ok := h.coverCaller(w, r)
+	caller, bookID, ok := h.adminBook(w, r)
 	if !ok {
 		return
 	}
@@ -114,7 +139,7 @@ func (h *Handler) setCover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) removeCover(w http.ResponseWriter, r *http.Request) {
-	caller, bookID, ok := h.coverCaller(w, r)
+	caller, bookID, ok := h.adminBook(w, r)
 	if !ok {
 		return
 	}
@@ -126,11 +151,11 @@ func (h *Handler) removeCover(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, toBookResponse(b))
 }
 
-// coverCaller returns the caller and the book id of a cover request. It
+// adminBook returns the caller and the book id of an admin's edit. It
 // answers 403 to a non-admin before looking at the id or the body, so a
 // non-admin gets the same answer whatever they send; the service checks
 // admin again. ok is false when a response was already written.
-func (h *Handler) coverCaller(w http.ResponseWriter, r *http.Request) (caller account.Identity, bookID int64, ok bool) {
+func (h *Handler) adminBook(w http.ResponseWriter, r *http.Request) (caller account.Identity, bookID int64, ok bool) {
 	caller, ok = account.IdentityFrom(r.Context())
 	if !ok {
 		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
@@ -159,6 +184,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		api.WriteError(w, http.StatusForbidden, "forbidden", ErrForbidden.Error())
 	case errors.Is(err, ErrNotFound):
 		writeBookNotFound(w)
+	case errors.Is(err, ErrDuplicate):
+		api.WriteError(w, http.StatusConflict, "book_already_exists", ErrDuplicate.Error())
 	default:
 		h.internalError(w, err)
 	}

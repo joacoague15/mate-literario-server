@@ -53,6 +53,33 @@ func (f *fakeStore) Get(_ context.Context, id int64) (Book, error) {
 	return b, nil
 }
 
+// Update follows the real store's rules, including the unique title and
+// author.
+func (f *fakeStore) Update(_ context.Context, id int64, title, author *string) (Book, error) {
+	f.calls++
+	if f.err != nil {
+		return Book{}, f.err
+	}
+	b, ok := f.byID[id]
+	if !ok {
+		return Book{}, ErrNotFound
+	}
+	oldKey := bookKey(b.Title, b.Author)
+	if title != nil {
+		b.Title = *title
+	}
+	if author != nil {
+		b.Author = *author
+	}
+	if other, taken := f.books[bookKey(b.Title, b.Author)]; taken && other.ID != id {
+		return Book{}, ErrDuplicate
+	}
+	delete(f.books, oldKey)
+	f.books[bookKey(b.Title, b.Author)] = b
+	f.byID[id] = b
+	return b, nil
+}
+
 func (f *fakeStore) SetCover(_ context.Context, id int64, coverURL *string) (Book, error) {
 	f.calls++
 	if f.err != nil {

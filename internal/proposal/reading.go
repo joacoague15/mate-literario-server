@@ -16,8 +16,8 @@ var (
 	// ErrReadingInProgress is returned when starting a reading while the club
 	// is reading another book.
 	ErrReadingInProgress = errors.New("another reading is in progress")
-	// ErrNotPicked is returned when finishing a proposal that is still
-	// reading_proposal.
+	// ErrNotPicked is returned when finishing, or setting the dates of, a
+	// proposal that is still reading_proposal.
 	ErrNotPicked = errors.New("the club has not started reading this proposal")
 	// ErrForbidden means the caller is authenticated but is not an admin.
 	ErrForbidden = errors.New("admin access required")
@@ -92,6 +92,61 @@ func (s *Service) Finish(ctx context.Context, caller account.Identity, id int64,
 		return Proposal{}, fmt.Errorf("finish reading: %w", err)
 	}
 	return p, nil
+}
+
+// Edit is a requested change to an optional value. The zero Edit was not sent
+// and keeps the stored value; a sent one replaces it, and clears it when Value
+// is nil.
+type Edit[T any] struct {
+	Sent  bool
+	Value *T
+}
+
+// SetDates changes a picked proposal's dates for an admin. The edits hold the
+// raw request values.
+func (s *Service) SetDates(ctx context.Context, caller account.Identity, id int64, startsOn, endsOn Edit[string]) (Proposal, error) {
+	if !caller.IsAdmin {
+		return Proposal{}, ErrForbidden
+	}
+	if !startsOn.Sent && !endsOn.Sent {
+		return Proposal{}, &ValidationError{Field: "starts_on", Message: "send starts_on, ends_on, or both"}
+	}
+	start, err := parseDate("starts_on", startsOn.Value)
+	if err != nil {
+		return Proposal{}, err
+	}
+	end, err := parseDate("ends_on", endsOn.Value)
+	if err != nil {
+		return Proposal{}, err
+	}
+	// A pair sent together is checked before the store looks for the proposal;
+	// the store checks a single date against the stored one.
+	if err := checkDateRange(start, end); err != nil {
+		return Proposal{}, err
+	}
+	p, err := s.store.SetDates(ctx, id, caller.UserID,
+		Edit[time.Time]{Sent: startsOn.Sent, Value: start},
+		Edit[time.Time]{Sent: endsOn.Sent, Value: end})
+	if err != nil {
+		return Proposal{}, fmt.Errorf("set reading dates: %w", err)
+	}
+	return p, nil
+}
+
+// editDates applies the edits to a proposal's stored dates and returns the
+// resulting pair, or a ValidationError when it is out of order.
+func editDates(storedStart, storedEnd *time.Time, startsOn, endsOn Edit[time.Time]) (start, end *time.Time, err error) {
+	start, end = storedStart, storedEnd
+	if startsOn.Sent {
+		start = startsOn.Value
+	}
+	if endsOn.Sent {
+		end = endsOn.Value
+	}
+	if err := checkDateRange(start, end); err != nil {
+		return nil, nil, err
+	}
+	return start, end, nil
 }
 
 // parseID parses an id sent in a request body; only a positive int64 is valid.

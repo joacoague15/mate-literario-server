@@ -111,3 +111,34 @@ func (q *Queries) SetBookCover(ctx context.Context, arg SetBookCoverParams) (Boo
 	)
 	return i, err
 }
+
+const updateBook = `-- name: UpdateBook :one
+update books
+set title  = coalesce($1, title),
+    author = coalesce($2, author)
+where id = $3
+returning id, title, author, created_by, created_at, cover_url
+`
+
+type UpdateBookParams struct {
+	Title  pgtype.Text
+	Author pgtype.Text
+	ID     int64
+}
+
+// A null title or author keeps the stored one. It fails on
+// books_title_author_key when another book has the resulting pair. Returns no
+// row for an unknown id.
+func (q *Queries) UpdateBook(ctx context.Context, arg UpdateBookParams) (Book, error) {
+	row := q.db.QueryRow(ctx, updateBook, arg.Title, arg.Author, arg.ID)
+	var i Book
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Author,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.CoverUrl,
+	)
+	return i, err
+}

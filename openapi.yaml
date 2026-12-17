@@ -54,10 +54,11 @@ info:
     | 403 | `forbidden` | The caller is not an admin, or not the comment's author. |
     | 404 | `not_found` | The path, or the thing an id names, does not exist; the message says which. |
     | 409 | `already_commented` | The member already has a comment on this book; edit it instead. |
+    | 409 | `book_already_exists` | Editing a book into the title and author of another one. |
     | 409 | `email_taken` | Sign up with an email that already has an account. |
     | 409 | `last_admin` | The change would leave the club without an admin. |
     | 409 | `proposal_already_picked` | Deleting a proposal the club has already picked. |
-    | 409 | `proposal_not_picked` | Confirming attendance of, or finishing, a proposal the club has not picked. |
+    | 409 | `proposal_not_picked` | Confirming attendance of, finishing, or setting the dates of a proposal the club has not picked. |
     | 409 | `proposal_not_open` | The proposal picked for a reading was already read. |
     | 409 | `reading_in_progress` | The club is already reading another book. |
     | 409 | `voting_closed` | The proposal is no longer open; its votes are frozen. |
@@ -489,6 +490,47 @@ paths:
         "404": { $ref: "#/components/responses/BookNotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 
+    put:
+      tags: [Books]
+      operationId: updateBook
+      summary: Edit a book's title or author
+      description: |
+        Admins only. Changes the title, the author, or both; a field that is
+        missing or `null` keeps its stored value, and at least one must be
+        sent. The cover has its own endpoint. Nothing else about the book
+        changes, whatever the status of its proposals. Retrying is safe.
+
+        The resulting title and author must not be those of another book
+        (surrounding spaces trimmed, case ignored, as in `createBook`), also
+        when only one of them is sent. Changing only the capitals of the book's
+        own title works. A non-admin gets `403` whatever the id or the body.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/BookID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBookRequest" }
+      responses:
+        "200":
+          description: The book, with its new title and author.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/BookNotFound" }
+        "409":
+          description: "Another book has the resulting title and author; nothing changed. Error code: `book_already_exists`, message `another book already has this title and author`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
   /v1/books/{id}/cover:
     put:
       tags: [Books]
@@ -709,8 +751,8 @@ paths:
         Retrying is safe: starting the reading that is already in progress
         returns it with `200`; the dates sent must still be valid but are not
         stored. Two identical `book_id` requests sent at the same moment may
-        instead get one `201` and one `409`. Dates can only be set here and
-        when finishing.
+        instead get one `201` and one `409`. Change the dates later with
+        `PUT /v1/proposals/{id}/dates`.
 
         An id in the body is checked like this: a JSON number instead of a
         string is `400`, a string that is not a positive integer is `422`,
@@ -746,6 +788,49 @@ paths:
             Error code `proposal_not_open`: the proposal sent has already been
             read; this is checked first. Error code `reading_in_progress`: the
             club is reading another book.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "500": { $ref: "#/components/responses/Internal" }
+
+  /v1/proposals/{id}/dates:
+    put:
+      tags: [Readings]
+      operationId: setReadingDates
+      summary: Set, change, or clear a reading's dates
+      description: |
+        Admins only, on a proposal in `currently_reading` or `already_read`.
+        Changes `starts_on`, `ends_on`, or both; at least one must be sent. A
+        date that is missing keeps its stored value. Unlike elsewhere in this
+        API, `null` does not count as not sent here: it clears the stored date.
+
+        The resulting `ends_on` must not be before the resulting `starts_on`,
+        also when only one of them is sent; otherwise the answer is `422` and
+        nothing changes. Nothing else about the proposal changes. Retrying is
+        safe. A path id that is not a positive integer is `404`, checked before
+        the admin check.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProposalID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetReadingDatesRequest" }
+      responses:
+        "200":
+          description: The proposal, with its resulting dates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "400": { $ref: "#/components/responses/InvalidJSON" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "409":
+          description: "The proposal is still `reading_proposal`: the club has not started reading it. Error code: `proposal_not_picked`, message `the club has not started reading this proposal`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1526,6 +1611,26 @@ components:
             plain text: a UI must render it as text, never as HTML.
           examples: [Julio Cortázar]
 
+    UpdateBookRequest:
+      type: object
+      additionalProperties: false
+      description: At least one of `title` and `author` is required.
+      properties:
+        title:
+          type: [string, "null"]
+          description: |
+            Surrounding spaces are trimmed; 1 to 200 characters, no NUL. Missing or
+            `null` keeps the stored title. Member-entered plain text: a UI must
+            render it as text, never as HTML.
+          examples: [Rayuela]
+        author:
+          type: [string, "null"]
+          description: |
+            Surrounding spaces are trimmed; 1 to 200 characters, no NUL. Missing or
+            `null` keeps the stored author. Member-entered plain text: a UI must
+            render it as text, never as HTML.
+          examples: [Julio Cortázar]
+
     SetBookCoverRequest:
       type: object
       required: [cover_url]
@@ -1676,6 +1781,26 @@ components:
           type: [string, "null"]
           format: date
           description: Optional last day of the reading, `YYYY-MM-DD`; not before `starts_on`.
+          examples: ["2026-12-31"]
+
+    SetReadingDatesRequest:
+      type: object
+      additionalProperties: false
+      description: At least one of `starts_on` and `ends_on` is required.
+      properties:
+        starts_on:
+          type: [string, "null"]
+          format: date
+          description: |
+            First day of the reading, `YYYY-MM-DD`. Missing keeps the stored
+            date; `null` clears it.
+          examples: ["2026-12-01"]
+        ends_on:
+          type: [string, "null"]
+          format: date
+          description: |
+            Last day of the reading, `YYYY-MM-DD`; not before `starts_on`.
+            Missing keeps the stored date; `null` clears it.
           examples: ["2026-12-31"]
 
     FinishReadingRequest:

@@ -22,3 +22,13 @@ update books
 set cover_url = sqlc.narg(cover_url)
 where id = sqlc.arg(id)
 returning id, title, author, created_by, created_at, cover_url;
+
+-- name: UpdateBook :one
+-- A null title or author keeps the stored one. It fails on
+-- books_title_author_key when another book has the resulting pair. Returns no
+-- row for an unknown id.
+update books
+set title  = coalesce(sqlc.narg(title), title),
+    author = coalesce(sqlc.narg(author), author)
+where id = sqlc.arg(id)
+returning id, title, author, created_by, created_at, cover_url;

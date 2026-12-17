@@ -80,6 +80,28 @@ func (f *fakeStore) Finish(_ context.Context, id, callerID int64, endsOn *time.T
 	return f.readFor(p, callerID), nil
 }
 
+// SetDates follows the real store's rules on byID.
+func (f *fakeStore) SetDates(_ context.Context, id, callerID int64, startsOn, endsOn Edit[time.Time]) (Proposal, error) {
+	f.datesCalls++
+	if f.err != nil {
+		return Proposal{}, f.err
+	}
+	p, ok := f.byID[id]
+	if !ok {
+		return Proposal{}, ErrNotFound
+	}
+	if p.Status == "reading_proposal" {
+		return Proposal{}, ErrNotPicked
+	}
+	start, end, err := editDates(p.StartsOn, p.EndsOn, startsOn, endsOn)
+	if err != nil {
+		return Proposal{}, err
+	}
+	p.StartsOn, p.EndsOn = start, end
+	f.byID[id] = p
+	return f.readFor(p, callerID), nil
+}
+
 // withPicked adds proposal 31 of book 12, picked by admin 7, to store.
 func withPicked(t *testing.T, store *fakeStore, startsOn, endsOn string) *fakeStore {
 	t.Helper()

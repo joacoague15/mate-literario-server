@@ -2,8 +2,8 @@
 // member recommends a catalog book for the club to read, with at most one open
 // proposal per book, and members vote for the open proposals they want to
 // read. An admin can delete an open proposal. An admin picks a proposal (or
-// adds a book directly) to start the club reading it, and later marks it as
-// read. Only one book is read at a time.
+// adds a book directly) to start the club reading it, can correct the reading's
+// dates, and later marks it as read. Only one book is read at a time.
 package proposal
 
 import (
@@ -105,6 +105,11 @@ type Store interface {
 	// *ValidationError when endsOn is before the stored starts_on. The
 	// proposal is read for callerID.
 	Finish(ctx context.Context, id, callerID int64, endsOn *time.Time) (Proposal, error)
+	// SetDates applies the date edits to a picked proposal. It returns
+	// ErrNotFound, ErrNotPicked for a reading_proposal, or a *ValidationError
+	// when the resulting ends_on is before the resulting starts_on. The
+	// proposal is read for callerID.
+	SetDates(ctx context.Context, id, callerID int64, startsOn, endsOn Edit[time.Time]) (Proposal, error)
 }
 
 // Service holds the proposal rules.

@@ -57,7 +57,7 @@ where proposal_id = $1
 -- FOR UPDATE waits for in-flight votes (FOR SHARE) and blocks new ones until
 -- commit, so no vote lands after the status changes. It also makes two
 -- finishes of the same proposal run one after the other.
-select id, book_id, proposed_by, status, starts_on
+select id, book_id, proposed_by, status, starts_on, ends_on
 from proposals
 where id = $1
 for update;
@@ -132,4 +132,12 @@ returning id;
 update proposals
 set status  = 'already_read',
     ends_on = coalesce(sqlc.narg(ends_on)::date, ends_on)
+where id = sqlc.arg(id);
+
+-- name: SetProposalDates :exec
+-- The caller has locked the row and checked it is picked. A null date clears
+-- the stored one.
+update proposals
+set starts_on = sqlc.narg(starts_on),
+    ends_on   = sqlc.narg(ends_on)
 where id = sqlc.arg(id);

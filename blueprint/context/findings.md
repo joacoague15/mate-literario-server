@@ -195,6 +195,9 @@ Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
 target 680a373): still open; P3 stands. `FindOrCreate` (store.go:34) is now
 a loop of up to three insert-then-lookup attempts, still on the bare request
 context.
+Re-examined 2026-12-17 by /audit independent (scope: current, Feature 27,
+target f5dea7a): still open; P3 stands. The new `PgStore.Update`
+(store.go:82) adds one more single-statement call on the bare request context.
 
 ### F-12 [P3] open - Several foreign keys have no supporting index
 
@@ -424,6 +427,10 @@ begin their transactions on the bare request context and hold the same
 `FOR UPDATE` row lock and `proposals_one_currently_reading` index entry until
 commit. `Get` is gone (`GET /v1/proposals/{id}` uses the proposal store, see
 F-13).
+Re-examined 2026-12-17 by /audit independent (scope: current, Feature 27,
+target f5dea7a): still open; P3 stands. The new `PgStore.SetDates`
+(reading_store.go:165) adds one more transaction on the bare request context,
+holding `FOR UPDATE` on the proposal until commit.
 
 ### F-19 [P3] open - Reading store's lock and race paths have no automated or independent evidence
 
@@ -477,6 +484,13 @@ two statements, both when the book is kept (new proposal) and when it is gone
 unexpected error, and a ledger that matches the surviving proposals. Still
 not observed: two picks racing, and a pick racing a vote or a finish. None of
 this is in `go test ./...`.
+Re-examined 2026-12-17 by /audit independent (scope: current, Feature 27,
+target f5dea7a): still open; P3 stands. `SetDates` takes the same single
+row lock before it reads the status and dates, and by inspection adds no lock
+cycle. The spec records a builder run against `postgres:17` that included a
+date edit waiting on a pick and 50 rounds of simultaneous edits. This reviewer
+could not repeat it, because the session's permission policy refused the
+throwaway database. None of it is in `go test ./...`.
 
 ### F-20 [P3] open - openapi.yaml does not state that invalid JSON is answered before the admin check
 
@@ -507,6 +521,12 @@ route is now `PUT /v1/proposals/{id}/finished`, and its description
 nor `finishReading` says that invalid JSON is answered with `400` before the
 admin check; the handlers still decode first (internal/proposal/handler.go:118
 and :151).
+Re-examined 2026-12-17 by /audit independent (scope: current, Feature 27,
+target f5dea7a): still open; P3 stands. The new `setReadingDates` has the same
+gap: it says a bad path id is answered before the admin check
+(openapi.yaml:812), but not that a non-admin who sends invalid JSON gets `400`
+(internal/proposal/handler.go:212 decodes first). The behavior matches the
+spec's table. Fix all three descriptions together.
 
 ### F-22 [P3] open - Proposal fake store comment still says Feature 7 is in the future
 
@@ -1528,4 +1548,22 @@ reports it. The text is correct; only reading it is harder.
 **Suggested fix:** Re-wrap those four comments the next time the files are
 edited, for example with F-63 and F-64. No code change. Current requirement
 lost: None.
+**Resolution:**
+
+### F-66 [P3] open - createBook still says a found book keeps its "original spelling", which an edit can now change
+
+**File:** openapi.yaml:448
+**Found:** 2026-12-17 by /audit independent (scope: current; lens: quality)
+**Why it matters:** The spec says `openapi.yaml` corrects "every sentence these
+endpoints make untrue". `createBook` still says an existing book is returned
+"keeping its original spelling and `created_by`. Retrying the same request is
+safe." Since `updateBook`, the returned spelling is the stored one, which an
+admin may have changed. A retry sent after an admin corrected the title or
+author no longer matches that book, so it answers `201` and adds the old
+spelling again as a second book (internal/book/store.go:43). That behavior is
+accepted by the spec (its live check expects `201`); only the contract text is
+out of date, so a client author could rely on it wrongly.
+**Suggested fix:** Say "keeping its stored spelling and `created_by`", and add
+that a retry after an admin edited the book's title or author can add a new
+book. No behavior change. Current requirement lost: None.
 **Resolution:**

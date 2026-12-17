@@ -79,7 +79,9 @@ create table book_files (
 --   reading_proposal   proposed, collecting votes
 --   currently_reading  an admin picked it; the club is reading it now
 --   already_read       the club finished it
--- A proposal cannot be withdrawn: once created, the row is never deleted.
+-- An admin can delete a proposal only while it is reading_proposal (a Go
+-- rule); a picked proposal is never deleted. The book is deleted with it unless
+-- it has another proposal, a file, a comment, or a rating.
 create type proposal_status as enum
     ('reading_proposal', 'currently_reading', 'already_read');
 

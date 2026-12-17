@@ -166,39 +166,6 @@ row's absence. One lock pass in id order removes the inversion and the stale
 needed. Current requirement lost: None.
 **Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still unverified. `ChangeMember` still runs `LockActiveAdmins` and `GetActiveUserForUpdate` as two statements (store.go:149-155); not reproduced.
 
-### F-10 [P3] open - Book catalog has no recorded evidence for its SQL find-or-create path
-
-**File:** blueprint/history/features/03-book-catalog.md (the spec was archived by /complete; originally current-feature.md:168)
-**Found:** 2026-11-26 by /audit independent (scope: current; lens: tests)
-**Why it matters:** Step 4 is checked, but its Done-when says "Record whether
-this smoke test was run", and the spec records nothing either way. The spec's
-Testing section says the `on conflict` path is covered only by that smoke test,
-and the unit tests use a hand-written fake whose dedup logic is Go
-(`strings.ToLower(strings.TrimSpace(...))`, book_test.go:26), not the SQL. So
-the feature's core behavior has no automated or recorded evidence: the
-expression conflict target in `CreateBookIfAbsent` (queries.sql:5) inferring
-`books_title_author_key`, the `pgx.ErrNoRows` -> `GetBookByKey` fallback
-(store.go:37-45), and a case- and space-different duplicate answering `200`
-with the same id. By inspection the conflict target matches the index
-expressions exactly and sqlc 1.29 accepted it, so no defect is confirmed; a
-mismatch would surface as a `500` on every duplicate add instead.
-**Suggested fix:** Run the step 4 smoke test against `docker compose up
---build` (sign up, POST a book -> 201, POST it again with different case and
-surrounding spaces -> 200 with the same id, GET by id -> 200), then record in
-the spec whether it ran and its result. If Docker is unavailable, record that
-it was not run. No code change. Current requirement lost: None.
-**Resolution:** Re-examined 2026-11-26 by /audit (scope: full): still open, lowered
-P2 -> P3. Evidence now exists for the SQL itself: during /implement, the
-builder applied 00001_initial_schema.sql to a throwaway `postgres:17`
-container (the same image Compose uses) and ran the queries.sql statements
-by hand. The first insert returned the row, `RAYUELA` / `julio cortázar`
-returned 0 rows from the expression `on conflict` target, and the
-`GetBookByKey` predicate returned the original row. That run was by the
-builder, and it is recorded here, not in the archived spec. Still missing: an
-end-to-end HTTP run through `PgStore` (the `pgx.ErrNoRows` fallback, 201 then
-200 with the same id). Close after the Try-it-now steps in the archive are run
-and the result is recorded here.
-
 ### F-11 [P3] open - Book store database calls run without a deadline
 
 **File:** internal/book/store.go:29
@@ -224,6 +191,10 @@ target b0765fe): still open; P3 stands. Confirmed by reading:
 a transaction, so a stalled call holds one pool connection and one row lock
 on that book, which no other statement in the codebase waits for except
 another cover change.
+Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open; P3 stands. `FindOrCreate` (store.go:34) is now
+a loop of up to three insert-then-lookup attempts, still on the bare request
+context.
 
 ### F-12 [P3] open - Several foreign keys have no supporting index
 
@@ -291,6 +262,16 @@ target c4608d7): still open; P3 stands, list changed. Migration 00007 drops
 audit-only FK to `users` with no index. No query filters by it, users are
 never hard-deleted, and the suggested fix already lets audit-only columns
 wait, so it joins the list rather than becoming a new finding.
+Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open; P3 stands, but the reason above changed. Books
+are now hard-deleted, so the parent-side foreign-key check on
+`proposals_book_id_fkey` and the `not exists` in `DeleteBookIfUnused`
+(internal/proposal/queries.sql:84) both look up `proposals` by `book_id`.
+`EXPLAIN` on the migrated schema shows a seq scan for that lookup. The delete
+runs it while holding the book and proposal locks, but the table has a few
+rows per book for one club, so the cost is negligible. `proposals (book_id)`
+is still the first index to add. The other tables that reference books are
+served by indexes that lead with `book_id`.
 
 ### F-13 [P3] open - Proposal store database calls run without a deadline
 
@@ -341,59 +322,10 @@ status `UPDATE` this entry anticipated now exists (`internal/reading`), so a
 stalled vote or duplicate-proposal transaction now blocks an admin's pick of
 that proposal, and the reverse. See F-18 for the same drift in the new
 package.
-
-### F-14 [P3] open - Proposal store has no end-to-end evidence through PgStore
-
-**File:** internal/proposal/store.go:36
-**Found:** 2026-11-26 by /audit (scope: current; lens: tests)
-**Why it matters:** The feature's core rules live in `PgStore.FindOrCreate`:
-the `pgx.ErrNoRows` -> `GetOpenProposalForBook` fallback that turns a
-duplicate into `200` with the same id (store.go:49-58), the `23503` /
-`proposals_book_id_fkey` mapping to `404 book not found` (store.go:46), and
-the `pgtype.Text` <-> `*string` conversions that make a blank pitch `null`
-(store.go:75-95). Unit tests exercise a hand-written fake whose dedup and
-book-existence logic is Go maps (proposal_test.go:12-56), not this code. The
-only evidence is the builder's hand-run SQL on a throwaway `postgres:17`,
-recorded in the spec's step 4, which proves the statements and the constraint
-name but not the Go mapping around them. The spec's live HTTP smoke test was
-not run. No defect is confirmed by inspection; a mismatch would surface as
-`500`s on duplicates or unknown books, not data loss. Same gap class as F-10
-for the book catalog.
-**Suggested fix:** Run the `## Try it now` steps from the /implement handoff
-(they will be archived with the feature) against `docker compose up --build`:
-201 for member A, 200 with the same body for member B, 404 for an unknown book.
-Record the result here, then close. No code change. Current requirement lost:
-None.
-**Resolution:** Re-examined 2026-11-27 by /audit independent (scope: current,
-Feature 5, target 96cf652): still open, and wider. `FindOrCreate`
-(store.go:40-91) now also owns the transaction, the proposer's XP award, and
-the rollback on award failure. Feature 5's spec records hand-run SQL on a
-throwaway `postgres:17`, which proves the statements, the
-partial-index no-op, and the append-only trigger, but not the Go
-transaction. The live smoke test was not run. Closing this now also requires
-the Feature 5 Try-it-now check: exactly one `proposal_created` row with 2
-points in `xp_events` after a 201 followed by a 200.
-Re-examined 2026-11-27 by /audit (scope: current, Feature 6): still open, but
-narrower. Feature 6's live check (recorded in current-feature.md, Build
-evidence) ran through the rebuilt api container against local Postgres 17.
-It produced HTTP evidence through `PgStore.FindOrCreate`: member A got `201`
-and member B a `200` with the same id, `proposed_by`, and pitch. `xp_events`
-grew by exactly one row across that 201 + 200. `Get` also returned the stored
-proposal. That covers the conflict fallback, the transaction, and the
-Feature 5 one-award check. Still not observed through HTTP:
-- `404 book not found` for an unknown book id (the `23503` /
-  `proposals_book_id_fkey` mapping);
-- a blank pitch round-tripping as `null` (the `pgtype.Text` conversion).
-
-The builder ran that check, not an independent reviewer. Close this after
-those two requests are observed.
-Re-examined 2026-11-27 by /audit independent (scope: current, Feature 6,
-target b36b90a): still open. The independent reviewer did not start Docker or
-a database, so it observed no HTTP run of its own. The two gaps above are
-still unobserved (the `23503` mapping is at store.go:73 and the pitch
-conversion at store.go:172-193). The Feature 6 additions to `FindOrCreate`
-(`InsertVote` and `GetProposalWithVotes` at store.go:89-95) are covered by
-the builder's recorded live check.
+Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open; P3 stands. The new `PgStore.Delete`
+(store.go:193) adds one more transaction on the bare request context. It
+holds `FOR UPDATE` on the proposal and then on the book until commit.
 
 ### F-15 [P3] open - Award's rows-to-awarded mapping has no unit test
 
@@ -441,7 +373,10 @@ Feature 11's spec before levels ship (for example, award proposal XP only when
 a proposal is picked, or cap proposal awards per member per period). Do not
 change feature 5's shipped behavior without that decision. Current
 requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open. Deleting an open proposal now takes its 2 XP
+back, so an admin can undo an abuse case, but nothing limits the awards. The
+product decision is still the user's.
 
 ### F-17 [P3] open - Service.Create doc comment still says a duplicate returns the proposal unchanged
 
@@ -530,6 +465,18 @@ against a fake whose `Finish` re-implements the store's status switch and
 date check (reading_test.go:56-80), so `PgStore.Finish`'s own ordering is
 covered only by inspection. No concurrent interleaving was observed by
 anyone; see F-62 for the sequential evidence gap.
+Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open, narrower; P3 stands. The reviewer ran `PgStore`
+itself against a throwaway `postgres:17` with forced interleavings. Observed:
+a delete waiting on an uncommitted pick answers `ErrAlreadyPicked`; with a
+delete held just before commit, a vote, a pick and a second delete answer
+`ErrNotFound`, and a start by `book_id` and a new proposal answer
+`ErrBookNotFound`; the `FindOrCreate` retry works with a delete between its
+two statements, both when the book is kept (new proposal) and when it is gone
+(`ErrBookNotFound`). 150 rounds of nine concurrent calls gave no deadlock, no
+unexpected error, and a ledger that matches the surviving proposals. Still
+not observed: two picks racing, and a pick racing a vote or a finish. None of
+this is in `go test ./...`.
 
 ### F-20 [P3] open - openapi.yaml does not state that invalid JSON is answered before the admin check
 
@@ -581,69 +528,6 @@ target c4608d7): still open; P3 stands. Feature 25 edited this file (the
 fake's start/finish fields) and moved picking and finishing into this same
 package (`reading_store.go`), but the comment, now at proposal_test.go:66,
 still says "as Feature 7 will".
-
-### F-26 [P2] open - The attendance transactions that award and reverse XP have never been executed against a database
-
-**File:** internal/attendance/store.go:29
-**Found:** 2026-11-27 by /audit independent (scope: current; lens: tests)
-**Why it matters:** Everything that moves points in this feature lives in
-`PgStore.Confirm` (store.go:29-85), `PgStore.Unconfirm` (:90-128),
-`xp.Reverse` (internal/xp/xp.go:81) and the SQL behind them
-(`InsertReversal`, internal/xp/queries.sql:8; `CreateAttendanceIfAbsent`,
-`DeleteAttendance`, `LockMeeting`, internal/attendance/queries.sql). No test
-runs any of it: the unit tests use a fake store that, by its own comment,
-"does not model XP" (attendance_test.go:20-23), and
-`go test -cover ./internal/attendance/` reports 52.2% with `store.go`
-unexercised. The spec's Testing section says this part "is checked only by
-sqlc compiling the queries" and asks `/check` to run confirm, confirm again,
-un-confirm, un-confirm again, confirm again against `docker compose up
---build` and read `xp_events` after each. The spec records no such run (it has
-no build-evidence section), this review request has Check not required, and
-the independent reviewer was not allowed to write to a database. So the
-`insert ... select ... on conflict (reverses_event_id) do nothing` arbiter
-inference, the negated points, the rollback of the delete when `Reverse`
-reports false, and the `pgx.ErrNoRows` fallbacks are verified by reading only.
-By inspection no defect was found: the award and the attendance insert share
-one transaction, as do the delete and the reversal; `Award` false and
-`Reverse` false both return before `Commit`, so the deferred rollback undoes
-the row change; the reversal row has a non-null `reverses_event_id`, so it
-never collides with `xp_events_one_award_per_source`; and
-`reverses_event_id` is a plain unique column, which the conflict target can
-infer. Same gap class as F-14, F-19 and F-24, rated higher because this is the
-first path that reverses ledger rows.
-**Suggested fix:** No code change. Before `/complete`, run the spec's sequence
-through the API against a local Postgres and record here the `xp_events` rows
-seen after each call: +10, nothing, -10 with `reverses_event_id` set to the
-award's id, nothing, then a new +10 for a new attendance id. Then close.
-Current requirement lost: None.
-**Resolution:** Re-examined 2026-11-27 by /audit (scope: current; all lenses, builder session): still open. Partial evidence exists that the earlier review could not see: during `/implement` the builder ran the feature's SQL statements by hand in `psql` against the local Compose database, inside one transaction that was rolled back (`LockMeeting`, `ActiveUserExists`, `CreateAttendanceIfAbsent`, `InsertAward`, `DeleteAttendance`, `InsertReversal`). Observed: the award row +10; a second `CreateAttendanceIfAbsent` returned no row and `confirmed_by` kept its first value; the delete returned the attendance id; `InsertReversal` wrote -10 with `reverses_event_id` set to the award's id; a second `InsertReversal` wrote nothing; the two rows summed to 0; nothing remained after the rollback. That confirms the SQL and the `on conflict (reverses_event_id)` arbiter. It does not cover `PgStore` (transaction wiring, the `pgx.ErrNoRows` branches, the rollback when `Award` or `Reverse` reports false) or the HTTP routes, which have still never run against a database. The suggested API run remains the way to close this.
-Re-examined 2026-12-01 by /audit independent (scope: current, Feature 18,
-target f62eb6d): still open, slightly wider; P2 stands. Feature 18 rewrote
-the statement at the centre of this entry: `CreateAttendanceIfAbsent` is now
-a `with ... returning` CTE joined to `users` (internal/attendance/queries.sql:12-25),
-and `Confirm` converts the `GetAttendance` row type on the already-confirmed
-path (store.go:73-77). So the builder's hand-run SQL recorded above no longer
-matches the shipped insert text. By reading, the behaviour is kept: a conflict
-makes the CTE return no row, the inner join then yields no row, and pgx
-reports `pgx.ErrNoRows` as before; a new row always joins, because
-`attendances.user_id` is `not null references users (id)` and no query
-hard-deletes a user. The reviewer did not start a server or query the
-database. See F-47.
-Re-examined 2026-12-10 by /audit independent (scope: current, Feature 24,
-target ae54cb5): still open; P2 stands. Feature 24 changes `PgStore.Confirm`
-(store.go:38-53: `LockProposal` now returns the status and a
-`reading_proposal` status returns `ErrProposalNotPicked` after the member
-check) and moves every attendance statement from `meeting_id` to
-`proposal_id`. Partial independent evidence, inside one `begin ... rollback`
-on the local Compose database (no row inserted, so no identity sequence
-advanced; the database was confirmed unchanged afterwards): migration 00006's
-Up applied cleanly; `LockProposal` returned `already_read`,
-`reading_proposal`, and no row for an unknown id; `ProposalExists` returned
-true; `EXPLAIN` of `CreateAttendanceIfAbsent` showed `Conflict Arbiter
-Indexes: attendances_one_per_member`; `ListAttendancesByProposal` uses that
-constraint's index. `sqlc diff` reports the generated code matches. Still
-never run: `PgStore` itself through pgx, the award and reversal writes, and
-the HTTP routes.
 
 ### F-27 [P3] open - Attendance store database calls run without a deadline
 
@@ -1099,6 +983,10 @@ which is safe because the path is derived from the same two values;
 `pgx.ErrNoRows` maps to `ErrBookNotFound` (store.go:27) and `ErrFileNotFound`
 (:81); and the service keeps `size` within 1 to 52,428,800, inside the
 `size_bytes > 0` check.
+Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open; P3 stands. `PgStore.SaveFile` was run by the
+reviewer against a throwaway `postgres:17`: it returns `ErrBookNotFound` when the book was deleted while it waited, which confirms
+the `book_files_book_id_fkey` name. No Storage call was made.
 
 ### F-41 [P3] open - Upload checks the format before the admin rule, which the spec order and openapi.yaml do not say
 
@@ -1495,33 +1383,11 @@ admin starts a reading of it -> 200 on rating and 201 on comment) and record
 it in the spec. In the tests, either rename the precedence cases to say they
 check the handler's mapping, or add a comment that the order is guaranteed by
 `PgStore`. Current requirement lost: None.
-**Resolution:**
-
-### F-56 [P3] open - Migration 00006 has never been applied by goose, though step 2's done-when says the server started with it
-
-**File:** internal/database/migrations/00006_attendance_per_proposal.sql:8
-**Found:** 2026-12-10 by /audit independent (scope: current; lens: tests)
-**Why it matters:** Step 2 is checked and the spec is `verified`, but its
-done-when ("with `docker compose up -d db` and `go run .`, the server logs the
-migration as applied and starts", current-feature.md:99) has no recorded run,
-and the spec's own Testing section says "nobody has run that yet"
-(current-feature.md:233). The local Compose database still reports
-`goose_db_version` 5, with `attendances.meeting_id` and the `meetings` table
-present, so goose has not applied 00006 there. The migration runs at startup
-before the server listens, so a failure would stop the server. Independent
-partial evidence, inside one `begin ... rollback` on that database (state
-confirmed unchanged afterwards): the Up statements applied cleanly and
-produced the table `schema.sql` describes (`proposal_id` not null, FK to
-`proposals`, unique `attendances_one_per_member`, `attendances_user_id_idx`
-kept, `meetings` gone); the Down statements then restored `meeting_id`, the
-`attendances_meeting_id_user_id_key` constraint and `meetings` with its
-index. Not observed: goose's own run and version bookkeeping, and the server
-starting on the migrated schema.
-**Suggested fix:** No code change. Before `/complete`, run the done-when as
-written (`docker compose up -d db`, then `go run .` with the env vars from
-AGENTS.md), record in the spec that the log shows version 6 applied and the
-server listening, then close. Current requirement lost: None.
-**Resolution:**
+**Resolution:** Re-examined 2026-12-16 by /audit independent (scope: current, Feature 26,
+target 680a373): still open, narrower. The rating half was observed over
+HTTP against a throwaway `postgres:17`: rating a book that was only proposed
+answered `409` `book_not_read`, and the same request after an admin started
+the reading answered `200`. The comment half was not run.
 
 ### F-57 [P3] open - The spec says Confirm checks the picked status before the member, but the code checks the member first
 
@@ -1611,38 +1477,55 @@ and left the example inconsistent with them.
 lost: None.
 **Resolution:**
 
-### F-62 [P3] open - Migration 00007 and the moved start/finish store paths have never run through goose or HTTP, though step 3 is checked
+### F-63 [P3] open - SaveFile's new "book deleted during the upload" result is missing from the Store contract and from the tests
 
-**File:** internal/database/migrations/00007_fold_readings_into_proposals.sql:7
-**Found:** 2026-12-10 by /audit independent (scope: current; lens: tests)
-**Why it matters:** Step 3's done-when asks for `docker compose up --build`,
-the migration applying at startup, and curl calls for start (by
-`proposal_id` and by `book_id`), get, finish, finish again, and the library
-(current-feature.md:111-129). The step is checked and the spec is
-`verified`, but its own Result says the HTTP calls "were **not** run". The
-local Compose database still reports `goose_db_version` 5 with
-`club_readings` present, so goose has applied neither 00006 (F-56) nor 00007.
-The migration runs before the server listens, so a failure stops startup.
-The Go side of `PgStore.StartFromProposal`, `StartFromBook` and `Finish`
-(internal/proposal/reading_store.go:25, :54, :129), and the new picked-field
-scans in `toProposal` and the library's `toEntry`, have no automated test
-(the unit tests use fakes) and no recorded HTTP run. Independent partial
-evidence from this review, inside one `begin ... rollback` on that database
-(state confirmed unchanged afterwards: version 5, `club_readings` present):
-00006 Up and 00007 Up applied, the three existing readings' pickers and
-dates were copied onto proposals 5, 6 and 7, `proposals_id_book_id_key` was
-dropped; `PickProposal`, `CreatePickedProposal`, `FinishProposal` (null
-`ends_on` keeps the date) and the library select returned the expected rows;
-a second pick and a direct add during a reading failed on
-`proposals_one_currently_reading`; both new checks rejected bad rows; 00007
-Down restored `club_readings` (5 rows) and the unique constraint, and Up ran
-again. `sqlc diff` reports the generated code matches the queries. By
-inspection no defect was found. Not observed: goose's own run and version
-bookkeeping, the server starting on the migrated schema, and any request
-through the real store.
-**Suggested fix:** No code change. Before `/complete`, run step 3's live part
-as written (or the Try-it-now path), record the statuses and shapes in the
-spec, then close this together with F-56. Or uncheck the live part of step 3
-as the step itself instructs when it cannot run. Current requirement lost:
-None.
-**Resolution:** Re-examined 2026-12-10 by /audit (scope: current; all lenses): still open. Working tree code still equals `c4608d7`; local database still at goose version 5; no server run or HTTP request recorded since.
+**File:** internal/bookfile/bookfile.go:91
+**Found:** 2026-12-16 by /audit independent (scope: current; lens: tests)
+**Why it matters:** `PgStore.SaveFile` now returns `ErrBookNotFound` when the
+book was deleted while the file was uploading (internal/bookfile/store.go:56),
+and the spec promises `404` for it. The `Store` interface comment for
+`SaveFile` still lists no such error, while the neighbouring methods name
+theirs. No test sends that error out of `SaveFile`: the "unknown book" cases
+fail earlier, in `BookTitle`, and the only `saveErr` test uses a generic error
+(bookfile_test.go:352). If someone changed `Upload` to hide the cause, an
+admin would get a `500` and `go test ./...` would still pass. The shipped
+behavior is correct: the service wraps with `%w`, the handler maps
+`ErrBookNotFound` to `404`, and the reviewer saw the store return it against a
+real Postgres.
+**Suggested fix:** Add "or ErrBookNotFound when the book no longer exists" to
+the interface comment, and one test that sets `saveErr: ErrBookNotFound` on
+the fake and expects `404` `book not found`. Current requirement lost: None.
+**Resolution:**
+
+### F-64 [P3] open - The `401` row of the delete contract has no handler test, though step 2 says every row is asserted
+
+**File:** internal/proposal/delete_test.go:68
+**Found:** 2026-12-16 by /audit independent (scope: current; lens: tests)
+**Why it matters:** Step 2's done-when is "handler tests assert every row of
+the contract table" and the step is checked, but `TestDeleteRoute` has no
+`401` case. No test in `internal/proposal` has one, because `newTestMux`
+always replaces `account.RequireAuth`. The behavior is correct: the reviewer
+got `401` `unauthenticated` from the real server without a token. A route
+registered without `requireAuth` would also fail the existing tests, because
+no identity would reach the handler. Same gap as F-58.
+**Suggested fix:** Handle it with F-58: either one small test with a stand-in
+middleware that answers `401`, or a note in the spec that `401` is covered by
+`account.RequireAuth`'s tests. Current requirement lost: None.
+**Resolution:**
+
+### F-65 [P3] open - Four doc comments edited for this feature were left unwrapped
+
+**File:** internal/proposal/store.go:191
+**Found:** 2026-12-17 by /audit (scope: current; lens: quality)
+**Why it matters:** The sentences added to existing comments were not
+re-wrapped: two lines run past 100 characters and others break early. The
+package comments elsewhere wrap near 80. The places are `PgStore.Delete`
+(internal/proposal/store.go:191), the `Store.Delete` contract
+(internal/proposal/proposal.go:86), `PgStore.Create`
+(internal/comment/store.go:32-34) and `PgStore.Rate`
+(internal/rating/store.go:22-24). `gofmt` does not wrap comments, so no check
+reports it. The text is correct; only reading it is harder.
+**Suggested fix:** Re-wrap those four comments the next time the files are
+edited, for example with F-63 and F-64. No code change. Current requirement
+lost: None.
+**Resolution:**

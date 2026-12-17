@@ -56,6 +56,7 @@ info:
     | 409 | `already_commented` | The member already has a comment on this book; edit it instead. |
     | 409 | `email_taken` | Sign up with an email that already has an account. |
     | 409 | `last_admin` | The change would leave the club without an admin. |
+    | 409 | `proposal_already_picked` | Deleting a proposal the club has already picked. |
     | 409 | `proposal_not_picked` | Confirming attendance of, or finishing, a proposal the club has not picked. |
     | 409 | `proposal_not_open` | The proposal picked for a reading was already read. |
     | 409 | `reading_in_progress` | The club is already reading another book. |
@@ -607,6 +608,34 @@ paths:
               schema: { $ref: "#/components/schemas/Proposal" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+    delete:
+      tags: [Proposals]
+      operationId: deleteProposal
+      summary: Delete an open proposal
+      description: |
+        Admins only, on a proposal in `reading_proposal`. Permanently deletes
+        the proposal and its votes, and takes back the XP the proposer earned
+        for it. Its book is deleted too, unless the book has another proposal
+        (it was read before), an uploaded file, a rating, or a comment, even a
+        deleted one; then the book stays in the catalog. A proposal the club
+        has picked cannot be deleted. No request body is read. Deleting a
+        proposal that is already deleted is answered with `404`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ProposalID"
+      responses:
+        "204":
+          description: Proposal deleted, with its book when nothing else used it.
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ProposalNotFound" }
+        "409":
+          description: "The proposal is `currently_reading` or `already_read`; nothing changed. Error code: `proposal_already_picked`, message `the club has already picked this proposal`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "500": { $ref: "#/components/responses/Internal" }
 
   /v1/proposals/{id}/vote:

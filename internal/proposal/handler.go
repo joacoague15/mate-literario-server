@@ -29,6 +29,7 @@ func NewHandler(svc *Service, logger *slog.Logger, requireAuth func(http.Handler
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/books/{id}/proposals", h.requireAuth(http.HandlerFunc(h.create)))
 	mux.Handle("GET /v1/proposals/{id}", h.requireAuth(http.HandlerFunc(h.get)))
+	mux.Handle("DELETE /v1/proposals/{id}", h.requireAuth(http.HandlerFunc(h.delete)))
 	mux.Handle("PUT /v1/proposals/{id}/vote", h.requireAuth(http.HandlerFunc(h.vote)))
 	mux.Handle("DELETE /v1/proposals/{id}/vote", h.requireAuth(http.HandlerFunc(h.unvote)))
 	mux.Handle("POST /v1/readings", h.requireAuth(http.HandlerFunc(h.startReading)))
@@ -97,6 +98,25 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	h.withProposal(w, r, h.svc.Get)
+}
+
+// delete reads no body.
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	caller, ok := account.IdentityFrom(r.Context())
+	if !ok {
+		h.internalError(w, errors.New(r.Pattern+" reached without an identity"))
+		return
+	}
+	id, ok := pathID(r)
+	if !ok {
+		writeNotFound(w, ErrNotFound)
+		return
+	}
+	if err := h.svc.Delete(r.Context(), caller, id); err != nil {
+		h.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // vote and unvote read no body, like PUT/DELETE /v1/users/{id}/admin.
@@ -200,6 +220,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, err error) {
 		writeNotFound(w, ErrNotFound)
 	case errors.Is(err, ErrVotingClosed):
 		api.WriteError(w, http.StatusConflict, "voting_closed", ErrVotingClosed.Error())
+	case errors.Is(err, ErrAlreadyPicked):
+		api.WriteError(w, http.StatusConflict, "proposal_already_picked", ErrAlreadyPicked.Error())
 	case errors.Is(err, ErrForbidden):
 		api.WriteError(w, http.StatusForbidden, "forbidden", ErrForbidden.Error())
 	case errors.Is(err, ErrProposalNotOpen):

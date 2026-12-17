@@ -99,8 +99,8 @@ type GetBookReviewabilityRow struct {
 }
 
 // A book is reviewable once any of its proposals is being read or was read.
-// Proposals are never deleted and only move forward, so a reviewable book
-// stays reviewable.
+// Picked proposals are never deleted and only move forward, so a reviewable
+// book stays reviewable.
 func (q *Queries) GetBookReviewability(ctx context.Context, bookID int64) (GetBookReviewabilityRow, error) {
 	row := q.db.QueryRow(ctx, getBookReviewability, bookID)
 	var i GetBookReviewabilityRow

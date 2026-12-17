@@ -20,7 +20,8 @@ const (
 	// "book_id ... references books (id)" in 00001_initial_schema.sql.
 	proposalsBookFK = "proposals_book_id_fkey"
 	// maxFindOrCreateAttempts bounds FindOrCreate's insert-then-lookup loop.
-	// Each extra attempt needs a pick to land between the two statements.
+	// Each extra attempt needs a pick or a delete to land between the two
+	// statements.
 	maxFindOrCreateAttempts = 3
 )
 
@@ -71,8 +72,9 @@ func (s *PgStore) FindOrCreate(ctx context.Context, bookID, proposedBy int64, pi
 			proposalID = existing
 			break
 		}
-		// No rows here means an admin picked the open proposal between the two
-		// statements, so the book has no open proposal any more: insert again.
+		// No rows here means an admin picked or deleted the open proposal
+		// between the two statements, so the book has no open proposal any
+		// more: insert again.
 		if !errors.Is(lookupErr, pgx.ErrNoRows) || attempt == maxFindOrCreateAttempts {
 			return Proposal{}, false, fmt.Errorf("select open proposal: %w", lookupErr)
 		}
@@ -183,6 +185,57 @@ func (s *PgStore) setVote(ctx context.Context, proposalID, userID int64, write f
 		return Proposal{}, fmt.Errorf("commit: %w", err)
 	}
 	return toProposal(row), nil
+}
+
+// Delete removes an open proposal, its votes, the proposer's XP for it, and
+// its book when nothing else uses it, in one transaction. The row lock makes a concurrent vote or pick wait and then
+// find no proposal, and makes this wait for a pick and then see its status.
+func (s *PgStore) Delete(ctx context.Context, id int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := s.q.WithTx(tx)
+	locked, err := qtx.GetProposalForUpdate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("select proposal: %w", err)
+	}
+	if locked.Status != proposaldb.ProposalStatusReadingProposal {
+		return ErrAlreadyPicked
+	}
+	if err := qtx.DeleteProposalVotes(ctx, id); err != nil {
+		return fmt.Errorf("delete votes: %w", err)
+	}
+	if err := qtx.DeleteProposal(ctx, id); err != nil {
+		return fmt.Errorf("delete proposal: %w", err)
+	}
+	// Reverse reports false when there is no award to reverse. The API always
+	// creates an open proposal with its award, but one reopened by hand in SQL
+	// may have none, and that must not block deleting it.
+	if _, err := xp.Reverse(ctx, tx, xp.Event{
+		UserID:     locked.ProposedBy,
+		RuleKey:    xp.RuleProposalCreated,
+		SourceType: xp.SourceProposal,
+		SourceID:   id,
+	}); err != nil {
+		return fmt.Errorf("reverse proposal xp: %w", err)
+	}
+	// Two statements: the delete needs a snapshot taken after the lock.
+	if err := qtx.LockBook(ctx, locked.BookID); err != nil {
+		return fmt.Errorf("lock book: %w", err)
+	}
+	if err := qtx.DeleteBookIfUnused(ctx, locked.BookID); err != nil {
+		return fmt.Errorf("delete book: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
 }
 
 func toText(s *string) pgtype.Text {

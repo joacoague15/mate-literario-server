@@ -12,6 +12,10 @@ import (
 	"github.com/joacoague15/mate-literario-server/internal/book/bookdb"
 )
 
+// maxFindOrCreateAttempts bounds FindOrCreate's insert-then-lookup loop. Each
+// extra attempt needs a delete to land between the two statements.
+const maxFindOrCreateAttempts = 3
+
 // PgStore is the PostgreSQL Store, built on the sqlc queries.
 type PgStore struct {
 	q *bookdb.Queries
@@ -24,27 +28,31 @@ func NewStore(pool *pgxpool.Pool) *PgStore {
 
 // FindOrCreate inserts the book unless one with the same trimmed,
 // case-insensitive title and author exists, in which case it returns that one.
-// Books are never deleted, and under READ COMMITTED the lookup sees the row
-// that caused the conflict, so the two statements need no transaction.
+// Under READ COMMITTED the lookup sees the row that caused the conflict, so
+// the two statements need no transaction. That row is missing only when the
+// book was deleted with its proposal in between; then it inserts again.
 func (s *PgStore) FindOrCreate(ctx context.Context, title, author string, createdBy int64) (Book, bool, error) {
-	row, err := s.q.CreateBookIfAbsent(ctx, bookdb.CreateBookIfAbsentParams{
-		Title:     title,
-		Author:    author,
-		CreatedBy: createdBy,
-	})
-	if err == nil {
-		return toBook(row), true, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Book{}, false, fmt.Errorf("insert book: %w", err)
-	}
+	for attempt := 1; ; attempt++ {
+		row, err := s.q.CreateBookIfAbsent(ctx, bookdb.CreateBookIfAbsentParams{
+			Title:     title,
+			Author:    author,
+			CreatedBy: createdBy,
+		})
+		if err == nil {
+			return toBook(row), true, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return Book{}, false, fmt.Errorf("insert book: %w", err)
+		}
 
-	row, err = s.q.GetBookByKey(ctx, bookdb.GetBookByKeyParams{Title: title, Author: author})
-	if err != nil {
-		// No rows here means the conflicting book vanished, which never happens.
-		return Book{}, false, fmt.Errorf("select existing book: %w", err)
+		row, err = s.q.GetBookByKey(ctx, bookdb.GetBookByKeyParams{Title: title, Author: author})
+		if err == nil {
+			return toBook(row), false, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) || attempt == maxFindOrCreateAttempts {
+			return Book{}, false, fmt.Errorf("select existing book: %w", err)
+		}
 	}
-	return toBook(row), false, nil
 }
 
 // Get returns the book with the given id.

@@ -140,6 +140,35 @@ func (f *fakeStore) setVote(proposalID, userID int64, voted bool) (Proposal, err
 	return f.readFor(p, userID), nil
 }
 
+// Delete follows the real store's rules on byID.
+func (f *fakeStore) Delete(_ context.Context, id int64) error {
+	f.calls++
+	if f.err != nil {
+		return f.err
+	}
+	p, ok := f.byID[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if p.Status != "reading_proposal" {
+		return ErrAlreadyPicked
+	}
+	for k := range f.votes {
+		if k[0] == id {
+			delete(f.votes, k)
+		}
+	}
+	delete(f.open, p.BookID)
+	delete(f.byID, id)
+	for _, other := range f.byID {
+		if other.BookID == p.BookID {
+			return nil
+		}
+	}
+	delete(f.books, p.BookID)
+	return nil
+}
+
 func TestCreatePitch(t *testing.T) {
 	atLimit := strings.Repeat("a", maxPitchRunes)
 	multibyteAtLimit := strings.Repeat("ñ", maxPitchRunes)

@@ -240,6 +240,7 @@ func TestRoutesWithoutIdentity(t *testing.T) {
 	for _, req := range []struct{ method, path, body string }{
 		{"POST", "/v1/books/12/proposals", `{}`},
 		{"GET", "/v1/proposals/1", ""},
+		{"DELETE", "/v1/proposals/1", ""},
 		{"PUT", "/v1/proposals/1/vote", ""},
 		{"DELETE", "/v1/proposals/1/vote", ""},
 	} {

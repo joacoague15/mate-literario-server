@@ -1,6 +1,6 @@
 # Mate Literario Server - Project Overview
 
-<!-- blueprint:source-hash 0ae25343fe33e267e5bdb237c14e3e3b93bdd1c18f5aa2c25d6e2a1c22af4754 -->
+<!-- blueprint:source-hash 4ddc002da9d8b0f5a8562a12d4a1893f870679d5aaad5ec79567ce7cb3b6f509 -->
 
 > Go JSON API and PostgreSQL database for one friends' book club: books,
 > proposals, votes, attendance, XP, and book file downloads.
@@ -22,7 +22,7 @@ they work.
 | User | Needs |
 |---|---|
 | Member | View the library, propose, vote, comment, rate, download files, see their profile |
-| Admin | A member with `is_admin`. Also picks the next book, finishes a book, adds books directly, uploads files, confirms or un-confirms attendance, removes members, grants or revokes admin |
+| Admin | A member with `is_admin`. Also picks the next book, finishes a book, adds books directly, deletes open proposals, edits books and reading dates, uploads files, confirms or un-confirms attendance, removes members, grants or revokes admin |
 | Future UI developer | The direct consumer of the API; needs consistent endpoints and an OpenAPI reference |
 
 - Access tiers: anonymous (sign up, log in only), member, admin.
@@ -66,10 +66,15 @@ After the UI review:
 22. **Review read books only** - a book can be rated or commented on only once the club is reading it or has read it; a book that is only proposed is refused, and existing ratings and comments stay.
 23. **Ratings on the profile** - a member's profile shows how many books they rated, with an index for counting ratings by member.
 
-Data model simplification (next):
+Data model simplification (built):
 
 24. **Attendance per book** - attendance attaches to a picked proposal (`currently_reading` or `already_read`), one per member per proposal. Only admins confirm or un-confirm; any member can see who attended. The `meetings` table, `internal/meeting`, and its endpoints are removed. The profile counts books attended.
 25. **Fold readings into proposals** - a picked proposal holds who picked it, when, and its start and end dates. The `club_readings` table is removed, and the reading endpoints address the proposal.
+
+Admin corrections (next):
+
+26. **Delete proposals** - an admin deletes a proposal still in `reading_proposal`. Its votes are deleted and the proposer's XP for it is reversed. A picked or finished proposal is refused. The book is deleted with the proposal unless it has another proposal, a file, or a review.
+27. **Edit books and reading dates** - an admin corrects a book's title and author, and sets, changes, or clears a picked proposal's `starts_on` and `ends_on`, through two separate endpoints. A title and author another book already has is refused, as are dates on a proposal not picked yet. The cover keeps its existing endpoint.
 
 Not in the MVP: UI, reminders, more XP rules, native mobile.
 
@@ -79,11 +84,8 @@ Source of truth: `blueprint/reference/schema.sql` (draft v3, PostgreSQL 14+),
 explained in `blueprint/reference/schema.md`. The plan makes `schema.sql` the
 first goose migration. If this summary and the SQL disagree, the SQL wins.
 
-This section describes the **target model of the plans**. Until features 24 and
-25 ship, the live schema still has `club_readings` and `meetings`, and
-attendances point at meetings. Each of those features updates `schema.sql`,
-`schema.md`, and the migrations to match. No production data exists yet, so
-their migrations need not preserve existing rows.
+Features 24 and 25 are built, so this section describes the live schema.
+Features 26 and 27 need no schema change.
 
 Conventions: `bigint` identity PKs; `timestamptz` set by the DB on insert;
 `updated_at` and `edited_at` set by the app; foreign keys never cascade (rows
@@ -112,7 +114,7 @@ are kept or soft-deleted).
 - `status` enum `proposal_status`: `reading_proposal` -> `currently_reading` -> `already_read`; status only moves forward
 - Once picked (feature 25): `picked_by` -> users, `picked_at` (timestamptz), `starts_on`, `ends_on` (dates, nullable, `ends_on >= starts_on`). Picked fields are set exactly when status is past `reading_proposal`
 - At most one `reading_proposal` per book; at most one `currently_reading` overall (assumes one book at a time)
-- Never deleted, never withdrawn. A read book can be proposed again as a new proposal, so one proposal is one reading.
+- Only a `reading_proposal` can be deleted, by an admin (feature 26); a picked proposal is never deleted. A read book can be proposed again as a new proposal, so one proposal is one reading.
 
 ### votes
 

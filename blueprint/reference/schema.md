@@ -141,7 +141,10 @@ life.
 | `currently_reading` | An admin picked it; the club is reading it | `picked_by` and `picked_at` set; dates optional |
 | `already_read` | The club finished it | `picked_by` and `picked_at` set; dates optional |
 
-A proposal cannot be withdrawn, and proposal rows are never deleted.
+An admin can delete a proposal only while it is `reading_proposal`. A picked
+proposal is never deleted, and members cannot withdraw their own. The book is
+deleted with its proposal unless it has another proposal, a file, a comment
+(even a deleted one), or a rating.
 
 ## Rules the database enforces
 
@@ -178,6 +181,10 @@ single transaction.
 - **An admin adding a book nobody proposed.** Creates the proposal already
   picked.
 - **Voting.** Only proposals in `reading_proposal` can be voted on.
+- **Deleting a proposal.** Only proposals in `reading_proposal` can be deleted.
+  The proposal row is locked first, then its votes and the proposal are
+  deleted and the proposer's XP award is reversed. Then the book row is locked
+  and deleted if nothing else references it.
 - **Attendance.** Only proposals in `currently_reading` or `already_read` can
   get one. The proposal row is locked first, so attendance changes on one
   proposal run one after another.

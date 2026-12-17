@@ -57,10 +57,39 @@ where proposal_id = $1
 -- FOR UPDATE waits for in-flight votes (FOR SHARE) and blocks new ones until
 -- commit, so no vote lands after the status changes. It also makes two
 -- finishes of the same proposal run one after the other.
-select id, book_id, status, starts_on
+select id, book_id, proposed_by, status, starts_on
 from proposals
 where id = $1
 for update;
+
+-- name: DeleteProposalVotes :exec
+delete from votes
+where proposal_id = $1;
+
+-- name: DeleteProposal :exec
+-- The caller has locked the row and checked it is reading_proposal, and has
+-- deleted its votes: no foreign key cascades.
+delete from proposals
+where id = $1;
+
+-- name: LockBook :exec
+-- FOR UPDATE waits for inserts that reference the book (their foreign key
+-- check holds a key share lock) and blocks new ones until commit, so the
+-- DeleteBookIfUnused that follows sees all of them.
+select id
+from books
+where id = $1
+for update;
+
+-- name: DeleteBookIfUnused :exec
+-- Keeps a book that has another proposal, a file, or a review. A soft-deleted
+-- comment still counts: its row references the book.
+delete from books b
+where b.id = $1
+  and not exists (select 1 from proposals p where p.book_id = b.id)
+  and not exists (select 1 from book_files f where f.book_id = b.id)
+  and not exists (select 1 from comments c where c.book_id = b.id)
+  and not exists (select 1 from ratings r where r.book_id = b.id);
 
 -- name: GetCurrentReading :one
 -- proposals_one_currently_reading allows at most one such row.

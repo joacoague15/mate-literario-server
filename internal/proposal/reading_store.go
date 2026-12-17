@@ -98,6 +98,10 @@ func (s *PgStore) StartFromBook(ctx context.Context, bookID, adminID int64, star
 	if isReadingInProgress(err) {
 		return Proposal{}, false, ErrReadingInProgress
 	}
+	// The book was deleted with its open proposal after the check above.
+	if isBookFKViolation(err) {
+		return Proposal{}, false, ErrBookNotFound
+	}
 	if err != nil {
 		return Proposal{}, false, fmt.Errorf("insert proposal: %w", err)
 	}

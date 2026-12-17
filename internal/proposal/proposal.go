@@ -1,8 +1,9 @@
 // Package proposal holds book proposals, their votes, and their readings: a
 // member recommends a catalog book for the club to read, with at most one open
 // proposal per book, and members vote for the open proposals they want to
-// read. An admin picks a proposal (or adds a book directly) to start the club
-// reading it, and later marks it as read. Only one book is read at a time.
+// read. An admin can delete an open proposal. An admin picks a proposal (or
+// adds a book directly) to start the club reading it, and later marks it as
+// read. Only one book is read at a time.
 package proposal
 
 import (
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/joacoague15/mate-literario-server/internal/account"
 )
 
 // maxPitchRunes caps a pitch. pitch is not indexed, so this is a product
@@ -26,6 +29,9 @@ var (
 	// ErrVotingClosed is returned when voting or unvoting on a proposal that
 	// is no longer reading_proposal.
 	ErrVotingClosed = errors.New("voting is closed for this proposal")
+	// ErrAlreadyPicked is returned when deleting a proposal that is no longer
+	// reading_proposal.
+	ErrAlreadyPicked = errors.New("the club has already picked this proposal")
 )
 
 // ValidationError reports a request field that breaks an input rule.
@@ -75,6 +81,11 @@ type Store interface {
 	// ErrVotingClosed when the proposal is not reading_proposal.
 	Vote(ctx context.Context, proposalID, userID int64) (Proposal, error)
 	Unvote(ctx context.Context, proposalID, userID int64) (Proposal, error)
+	// Delete removes an open proposal and its votes, reverses the
+	// proposer's XP award for it, and removes its book unless the book has
+	// another proposal, a file, or a review. It returns ErrNotFound for an unknown id,
+	// or ErrAlreadyPicked when the proposal is not reading_proposal.
+	Delete(ctx context.Context, id int64) error
 
 	// StartFromProposal moves an open proposal to currently_reading and sets
 	// its picked fields, picked by adminID. If the proposal is already the
@@ -145,6 +156,18 @@ func (s *Service) Unvote(ctx context.Context, callerID, proposalID int64) (Propo
 		return Proposal{}, fmt.Errorf("unvote: %w", err)
 	}
 	return p, nil
+}
+
+// Delete removes an open proposal, and its book when nothing else uses it, for
+// an admin.
+func (s *Service) Delete(ctx context.Context, caller account.Identity, id int64) error {
+	if !caller.IsAdmin {
+		return ErrForbidden
+	}
+	if err := s.store.Delete(ctx, id); err != nil {
+		return fmt.Errorf("delete proposal: %w", err)
+	}
+	return nil
 }
 
 // validatePitch returns the trimmed pitch, nil for a blank one, or a

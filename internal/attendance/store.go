@@ -135,8 +135,9 @@ func (s *PgStore) Unconfirm(ctx context.Context, proposalID, userID int64) error
 	return nil
 }
 
-// List returns a proposal's attendances. Proposals are never deleted, so the
-// existence check and the list need no transaction.
+// List returns a proposal's attendances. Only an open proposal can be deleted,
+// and it has no attendances, so the existence check and the list need no
+// transaction.
 func (s *PgStore) List(ctx context.Context, proposalID int64) ([]Attendance, error) {
 	exists, err := s.q.ProposalExists(ctx, proposalID)
 	if err != nil {

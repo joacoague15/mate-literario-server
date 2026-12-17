@@ -74,6 +74,44 @@ func (q *Queries) CreateProposalIfAbsent(ctx context.Context, arg CreateProposal
 	return id, err
 }
 
+const deleteBookIfUnused = `-- name: DeleteBookIfUnused :exec
+delete from books b
+where b.id = $1
+  and not exists (select 1 from proposals p where p.book_id = b.id)
+  and not exists (select 1 from book_files f where f.book_id = b.id)
+  and not exists (select 1 from comments c where c.book_id = b.id)
+  and not exists (select 1 from ratings r where r.book_id = b.id)
+`
+
+// Keeps a book that has another proposal, a file, or a review. A soft-deleted
+// comment still counts: its row references the book.
+func (q *Queries) DeleteBookIfUnused(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteBookIfUnused, id)
+	return err
+}
+
+const deleteProposal = `-- name: DeleteProposal :exec
+delete from proposals
+where id = $1
+`
+
+// The caller has locked the row and checked it is reading_proposal, and has
+// deleted its votes: no foreign key cascades.
+func (q *Queries) DeleteProposal(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteProposal, id)
+	return err
+}
+
+const deleteProposalVotes = `-- name: DeleteProposalVotes :exec
+delete from votes
+where proposal_id = $1
+`
+
+func (q *Queries) DeleteProposalVotes(ctx context.Context, proposalID int64) error {
+	_, err := q.db.Exec(ctx, deleteProposalVotes, proposalID)
+	return err
+}
+
 const deleteVote = `-- name: DeleteVote :exec
 delete from votes
 where proposal_id = $1
@@ -160,17 +198,18 @@ func (q *Queries) GetOpenProposalIDForBookForUpdate(ctx context.Context, bookID 
 }
 
 const getProposalForUpdate = `-- name: GetProposalForUpdate :one
-select id, book_id, status, starts_on
+select id, book_id, proposed_by, status, starts_on
 from proposals
 where id = $1
 for update
 `
 
 type GetProposalForUpdateRow struct {
-	ID       int64
-	BookID   int64
-	Status   ProposalStatus
-	StartsOn pgtype.Date
+	ID         int64
+	BookID     int64
+	ProposedBy int64
+	Status     ProposalStatus
+	StartsOn   pgtype.Date
 }
 
 // FOR UPDATE waits for in-flight votes (FOR SHARE) and blocks new ones until
@@ -182,6 +221,7 @@ func (q *Queries) GetProposalForUpdate(ctx context.Context, id int64) (GetPropos
 	err := row.Scan(
 		&i.ID,
 		&i.BookID,
+		&i.ProposedBy,
 		&i.Status,
 		&i.StartsOn,
 	)
@@ -280,6 +320,21 @@ type InsertVoteParams struct {
 
 func (q *Queries) InsertVote(ctx context.Context, arg InsertVoteParams) error {
 	_, err := q.db.Exec(ctx, insertVote, arg.ProposalID, arg.UserID)
+	return err
+}
+
+const lockBook = `-- name: LockBook :exec
+select id
+from books
+where id = $1
+for update
+`
+
+// FOR UPDATE waits for inserts that reference the book (their foreign key
+// check holds a key share lock) and blocks new ones until commit, so the
+// DeleteBookIfUnused that follows sees all of them.
+func (q *Queries) LockBook(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, lockBook, id)
 	return err
 }
 

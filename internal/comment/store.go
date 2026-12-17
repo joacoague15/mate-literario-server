@@ -29,9 +29,9 @@ func NewStore(pool *pgxpool.Pool) *PgStore {
 	return &PgStore{q: commentdb.New(pool)}
 }
 
-// Create inserts a comment on a reviewable book. Books and proposals are
-// never deleted and a proposal's status only moves forward, so the check and
-// the insert need no transaction. A second live comment by the same member on
+// Create inserts a comment on a reviewable book. A picked
+// proposal and its book are never deleted and a proposal's status only moves
+// forward, so the check and the insert need no transaction. A second live comment by the same member on
 // the same book is rejected by oneLivePerMember.
 func (s *PgStore) Create(ctx context.Context, bookID, userID int64, body string) (Comment, error) {
 	book, err := s.q.GetBookReviewability(ctx, bookID)
